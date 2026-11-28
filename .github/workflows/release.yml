@@ -78,7 +78,7 @@ jobs:
               echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
             fi
             pnpm --dir t3code-src install --frozen-lockfile
-            pnpm --dir t3code-src --filter @t3tools/server build
+            pnpm --dir t3code-src/apps/server exec vp pack
             pnpm --dir t3code-src --filter @t3tools/web build
             pnpm --dir t3code-src/apps/desktop exec vp pack
             mkdir -p t3code-dist-stage/t3code/apps/server/dist
