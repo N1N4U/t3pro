@@ -1,0 +1,106 @@
+{
+  "id": "discord-rpc",
+  "name": "Discord Rich Presence",
+  "version": "1.1.0",
+  "description": "Displays live T3 Code workspace, thread, file editing, and AI activity on Discord.",
+  "author": "n1n4u",
+  "homepage": "https://github.com/N1N4U/t3pro",
+  "tags": ["Presence", "Utilities"],
+  "entry": {
+    "server": "server.js",
+    "client": "ui.js"
+  },
+  "permissions": [
+    "threads:read",
+    "projects:read",
+    "workspace:read",
+    "network:outbound"
+  ],
+  "settings": {
+    "clientId": {
+      "type": "string",
+      "default": "1576331737800245309",
+      "label": "Discord Application ID"
+    },
+    "showAiActivity": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show AI Activity"
+    },
+    "showFileEditing": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show File Editing"
+    },
+    "showTerminalActivity": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Terminal Activity"
+    },
+    "showPluginActivity": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Plugin Actions"
+    },
+    "showIdleStatus": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Idle Status"
+    },
+    "idleText": {
+      "type": "string",
+      "default": "Idle...",
+      "label": "Idle Text"
+    },
+    "showWorkspaceName": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Workspace Name"
+    },
+    "showThreadName": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Thread Title"
+    },
+    "showElapsedTimer": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Elapsed Time"
+    },
+    "showFileTypeIcon": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show File Type Icon"
+    },
+    "privacyMode": {
+      "type": "boolean",
+      "default": false,
+      "label": "Privacy Mode"
+    },
+    "largeImageKey": {
+      "type": "string",
+      "default": "",
+      "label": "Bot / Large Icon (Asset Key or HTTPS URL)"
+    },
+    "showT3CodeButton": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show T3 Code Button"
+    },
+    "t3CodeUrl": {
+      "type": "string",
+      "default": "https://t3.codes",
+      "label": "T3 Code Button URL"
+    },
+    "showT3ProButton": {
+      "type": "boolean",
+      "default": false,
+      "label": "Show T3 Pro Button"
+    },
+    "t3ProUrl": {
+      "type": "string",
+      "default": "https://github.com/N1N4U/t3pro",
+      "label": "T3 Pro Button URL"
+    }
+  }
+}

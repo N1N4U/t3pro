@@ -1,0 +1,29 @@
+{
+  "app": {
+    "name": "T3 Pro",
+    "version": "0.1.0",
+    "unofficialNotice": "Unofficial community mod for T3 Code — not affiliated with T3 Tools, Inc."
+  },
+  "paths": {
+    "homeDirName": ".t3pro",
+    "t3codePath": ""
+  },
+  "core": {
+    "activeViewMode": "chat",
+    "developerMode": false,
+    "safeMode": false,
+    "notifyOnUpdate": true,
+    "debug": false
+  },
+  "ideMode": {
+    "paneWidths": {
+      "thread": 260,
+      "chat": 420,
+      "explorer": 240
+    },
+    "terminalOpen": true,
+    "editorFontSize": 13,
+    "tabSize": 2,
+    "toggleShortcut": "Ctrl+Shift+E"
+  }
+}

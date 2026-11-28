@@ -1,0 +1,28 @@
+{
+  "name": "t3pro",
+  "version": "0.1.0",
+  "description": "Unofficial community mod, built-in IDE Mode, and hot-reload plugin runtime for T3 Code.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "t3pro": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc && node -e \"const fs=require('fs');fs.mkdirSync('dist/injected',{recursive:true});fs.copyFileSync('src/injected/t3pro-styles.css','dist/injected/t3pro-styles.css')\"",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@electron/asar": "^3.2.18",
+    "adm-zip": "^0.5.16",
+    "pino": "^9.6.0"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.4"
+  },
+  "license": "MIT"
+}

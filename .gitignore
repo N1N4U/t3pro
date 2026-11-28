@@ -1,0 +1,11 @@
+node_modules/
+dist/
+logs/
+.env
+*.tsbuildinfo
+t3code/
+doc/
+.ai/
+z.txt
+install.ps1
+uninstall.ps1

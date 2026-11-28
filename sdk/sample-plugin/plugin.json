@@ -1,0 +1,34 @@
+{
+  "id": "hello-t3pro",
+  "name": "Hello T3 Pro",
+  "version": "1.0.0",
+  "description": "Reference plugin demonstrating server RPC, declarative theme-locked settings UI, and notifications.",
+  "author": "T3 Pro Team",
+  "tags": ["Developer", "Utilities"],
+  "entry": {
+    "server": "server.js",
+    "client": "client.js"
+  },
+  "permissions": [
+    "workspace:read",
+    "ui:mount",
+    "system:notify"
+  ],
+  "settings": {
+    "greeting": {
+      "type": "string",
+      "default": "Hello from T3 Pro!",
+      "label": "Greeting Message"
+    },
+    "showBanner": {
+      "type": "boolean",
+      "default": true,
+      "label": "Show Callout Banner"
+    },
+    "refreshSeconds": {
+      "type": "number",
+      "default": 15,
+      "label": "Refresh Interval (s)"
+    }
+  }
+}
