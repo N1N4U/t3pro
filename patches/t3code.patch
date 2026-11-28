@@ -1,0 +1,3585 @@
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index d590591f59..2e2fc34ec3 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -1,6 +1,8 @@
+ export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
+ export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
+ export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";
++export const SHOW_NATIVE_NOTIFICATION_CHANNEL = "desktop:show-native-notification";
++export const NATIVE_NOTIFICATION_CLICK_CHANNEL = "desktop:native-notification-click";
+ export const PICK_PROJECT_FAVICON_CHANNEL = "desktop:pick-project-favicon";
+ export const PICK_THEME_FILES_CHANNEL = "desktop:pick-theme-files";
+ export const SET_THEME_CHANNEL = "desktop:set-theme";
+diff --git a/apps/desktop/src/ipc/methods/notificationBadge.ts b/apps/desktop/src/ipc/methods/notificationBadge.ts
+index 39eeeeeb1f..d359c3a78f 100644
+--- a/apps/desktop/src/ipc/methods/notificationBadge.ts
++++ b/apps/desktop/src/ipc/methods/notificationBadge.ts
+@@ -5,7 +5,20 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+ import * as ElectronApp from "../../electron/ElectronApp.ts";
+ import * as DesktopIpc from "../DesktopIpc.ts";
+-import { SET_NOTIFICATION_BADGE_CHANNEL } from "../channels.ts";
++import {
++  NATIVE_NOTIFICATION_CLICK_CHANNEL,
++  SET_NOTIFICATION_BADGE_CHANNEL,
++  SHOW_NATIVE_NOTIFICATION_CHANNEL,
++} from "../channels.ts";
++
++const NativeNotificationPayload = Schema.Struct({
++  title: Schema.String,
++  body: Schema.String,
++  silent: Schema.optionalKey(Schema.Boolean),
++  threadId: Schema.optionalKey(Schema.String),
++  environmentId: Schema.optionalKey(Schema.String),
++  category: Schema.optionalKey(Schema.String),
++});
+ 
+ const NotificationBadge = Schema.Struct({
+   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2_147_483_647 })),
+@@ -41,6 +54,8 @@ function applyNotificationBadge(
+   }
+ }
+ 
++const activeNotifications = new Set<Electron.Notification>();
++
+ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificationBadge")(
+   function* () {
+     const ipc = yield* DesktopIpc.DesktopIpc;
+@@ -64,6 +79,50 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
+           }),
+       }),
+     );
++    yield* ipc.handle(
++      DesktopIpc.makeIpcMethod({
++        channel: SHOW_NATIVE_NOTIFICATION_CHANNEL,
++        payload: NativeNotificationPayload,
++        result: Schema.Void,
++        handler: (payload) =>
++          Effect.sync(() => {
++            if (!Electron.Notification.isSupported()) return;
++            const notification = new Electron.Notification({
++              title: payload.title,
++              body: payload.body,
++              silent: payload.silent === true,
++            });
++            activeNotifications.add(notification);
++            notification.once("close", () => {
++              activeNotifications.delete(notification);
++            });
++            notification.on("click", () => {
++              activeNotifications.delete(notification);
++              const targetWindow = Electron.BrowserWindow.getAllWindows().find(
++                (win) => !win.isDestroyed(),
++              );
++              if (targetWindow) {
++                if (targetWindow.isMinimized()) targetWindow.restore();
++                targetWindow.show();
++                Electron.app.focus({ steal: true });
++                if (process.platform === "win32") {
++                  targetWindow.setAlwaysOnTop(true);
++                  targetWindow.focus();
++                  targetWindow.setAlwaysOnTop(false);
++                } else {
++                  targetWindow.focus();
++                }
++                targetWindow.webContents.send(NATIVE_NOTIFICATION_CLICK_CHANNEL, {
++                  ...(payload.threadId ? { threadId: payload.threadId } : {}),
++                  ...(payload.environmentId ? { environmentId: payload.environmentId } : {}),
++                  ...(payload.category ? { category: payload.category } : {}),
++                });
++              }
++            });
++            notification.show();
++          }),
++      }),
++    );
+     yield* app.on("browser-window-focus", clear);
+     yield* app.on("before-quit", clear);
+     yield* Effect.addFinalizer(() => Effect.sync(clear));
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index ab472baabe..cd2ab6eaba 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -127,6 +127,30 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+   },
++  showNativeNotification: (payload) =>
++    ipcRenderer.invoke(IpcChannels.SHOW_NATIVE_NOTIFICATION_CHANNEL, payload),
++  onNativeNotificationClick: (listener) => {
++    const handler = (
++      _event: unknown,
++      payload: { threadId?: string; environmentId?: string; category?: string },
++    ) => listener(payload);
++    ipcRenderer.on(IpcChannels.NATIVE_NOTIFICATION_CLICK_CHANNEL, handler);
++    return () => ipcRenderer.removeListener(IpcChannels.NATIVE_NOTIFICATION_CLICK_CHANNEL, handler);
++  },
++  t3proInvoke: (channel, payload) => {
++    if (typeof channel !== "string" || !channel.startsWith("t3pro:")) {
++      return Promise.reject(new Error("Invalid t3pro IPC channel"));
++    }
++    return ipcRenderer.invoke(channel, payload);
++  },
++  onT3ProEvent: (listener) => {
++    const handler = (
++      _event: unknown,
++      data: { channel: string; payload?: unknown },
++    ) => listener(data);
++    ipcRenderer.on("t3pro:event", handler);
++    return () => ipcRenderer.removeListener("t3pro:event", handler);
++  },
+   onTrackpadScrollBegin: (listener) => {
+     const handler = () => listener();
+     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 3c05f45c8f..222b0c2a0a 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -185,6 +185,10 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
++  [WS_METHODS.projectsCreateDirectory]: AuthFilesystemWriteScope,
++  [WS_METHODS.projectsDeleteEntry]: AuthFilesystemWriteScope,
++  [WS_METHODS.projectsRenameEntry]: AuthFilesystemWriteScope,
++  [WS_METHODS.projectsGetTreeMarkdown]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsEnsureScratch]: AuthOrchestrationOperateScope,
+   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
+   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
+index 8c3121aed6..4244788ba2 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
+@@ -6,8 +6,16 @@ import type {
+   FilesystemEntryMetadata,
+   FilesystemGetMetadataInput,
+   FilesystemGetMetadataResult,
++  ProjectCreateDirectoryInput,
++  ProjectCreateDirectoryResult,
++  ProjectDeleteEntryInput,
++  ProjectDeleteEntryResult,
++  ProjectGetTreeMarkdownInput,
++  ProjectGetTreeMarkdownResult,
+   ProjectReadFileInput,
+   ProjectReadFileResult,
++  ProjectRenameEntryInput,
++  ProjectRenameEntryResult,
+   ProjectWriteFileInput,
+   ProjectWriteFileResult,
+ } from "@t3tools/contracts";
+@@ -132,6 +140,38 @@ export class WorkspaceFileSystem extends Context.Service<
+       | WorkspacePaths.WorkspacePathOutsideRootError
+       | KnownWorkspaces.UnknownWorkspaceError
+     >;
++    readonly createDirectory: (
++      input: ProjectCreateDirectoryInput,
++    ) => Effect.Effect<
++      ProjectCreateDirectoryResult,
++      | WorkspaceFileSystemError
++      | WorkspacePaths.WorkspacePathOutsideRootError
++      | KnownWorkspaces.UnknownWorkspaceError
++    >;
++    readonly deleteEntry: (
++      input: ProjectDeleteEntryInput,
++    ) => Effect.Effect<
++      ProjectDeleteEntryResult,
++      | WorkspaceFileSystemError
++      | WorkspacePaths.WorkspacePathOutsideRootError
++      | KnownWorkspaces.UnknownWorkspaceError
++    >;
++    readonly renameEntry: (
++      input: ProjectRenameEntryInput,
++    ) => Effect.Effect<
++      ProjectRenameEntryResult,
++      | WorkspaceFileSystemError
++      | WorkspacePaths.WorkspacePathOutsideRootError
++      | KnownWorkspaces.UnknownWorkspaceError
++    >;
++    readonly getTreeMarkdown: (
++      input: ProjectGetTreeMarkdownInput,
++    ) => Effect.Effect<
++      ProjectGetTreeMarkdownResult,
++      | WorkspaceFileSystemError
++      | WorkspacePaths.WorkspacePathOutsideRootError
++      | KnownWorkspaces.UnknownWorkspaceError
++    >;
+   }
+ >()("t3/workspace/WorkspaceFileSystem") {}
+ 
+@@ -642,7 +682,143 @@ export const make = Effect.gen(function* () {
+     return { relativePath: target.relativePath };
+   });
+ 
+-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
++  const createDirectory: WorkspaceFileSystem["Service"]["createDirectory"] = Effect.fn(
++    "WorkspaceFileSystem.createDirectory",
++  )(function* (input) {
++    yield* knownWorkspaces.assertContains(input.cwd);
++    const target = yield* resolveWriteTarget(input);
++    yield* fileSystem.makeDirectory(target.realTargetPath, { recursive: true }).pipe(
++      Effect.mapError(
++        (cause) =>
++          new WorkspaceFileSystemOperationError({
++            workspaceRoot: input.cwd,
++            relativePath: input.relativePath,
++            resolvedPath: target.realTargetPath,
++            operationPath: target.realTargetPath,
++            operation: "make-directory",
++            cause,
++          }),
++      ),
++    );
++    yield* workspaceEntries.refresh(input.cwd);
++    return { relativePath: target.relativePath };
++  });
++
++  const deleteEntry: WorkspaceFileSystem["Service"]["deleteEntry"] = Effect.fn(
++    "WorkspaceFileSystem.deleteEntry",
++  )(function* (input) {
++    yield* knownWorkspaces.assertContains(input.cwd);
++    const target = yield* resolveWriteTarget(input);
++    yield* Effect.tryPromise({
++      try: () => NodeFSP.rm(target.realTargetPath, { recursive: Boolean(input.recursive), force: false }),
++      catch: (cause) =>
++        new WorkspaceFileSystemOperationError({
++          workspaceRoot: input.cwd,
++          relativePath: input.relativePath,
++          resolvedPath: target.realTargetPath,
++          operationPath: target.realTargetPath,
++          operation: "write-file",
++          cause,
++        }),
++    });
++    yield* workspaceEntries.refresh(input.cwd);
++    return { success: true };
++  });
++
++  const renameEntry: WorkspaceFileSystem["Service"]["renameEntry"] = Effect.fn(
++    "WorkspaceFileSystem.renameEntry",
++  )(function* (input) {
++    yield* knownWorkspaces.assertContains(input.cwd);
++    const from = yield* resolveWriteTarget({ cwd: input.cwd, relativePath: input.oldRelativePath });
++    const to = yield* resolveWriteTarget({ cwd: input.cwd, relativePath: input.newRelativePath });
++    yield* fileSystem.makeDirectory(path.dirname(to.realTargetPath), { recursive: true }).pipe(
++      Effect.mapError(
++        (cause) =>
++          new WorkspaceFileSystemOperationError({
++            workspaceRoot: input.cwd,
++            relativePath: input.newRelativePath,
++            resolvedPath: to.realTargetPath,
++            operationPath: path.dirname(to.realTargetPath),
++            operation: "make-directory",
++            cause,
++          }),
++      ),
++    );
++    yield* Effect.tryPromise({
++      try: () => NodeFSP.rename(from.realTargetPath, to.realTargetPath),
++      catch: (cause) =>
++        new WorkspaceFileSystemOperationError({
++          workspaceRoot: input.cwd,
++          relativePath: input.newRelativePath,
++          resolvedPath: to.realTargetPath,
++          operationPath: to.realTargetPath,
++          operation: "write-file",
++          cause,
++        }),
++    });
++    yield* workspaceEntries.refresh(input.cwd);
++    return { newRelativePath: to.relativePath };
++  });
++
++  const getTreeMarkdown: WorkspaceFileSystem["Service"]["getTreeMarkdown"] = Effect.fn(
++    "WorkspaceFileSystem.getTreeMarkdown",
++  )(function* (input) {
++    yield* knownWorkspaces.assertContains(input.cwd);
++    const rootTarget = input.subPath
++      ? yield* resolveWriteTarget({ cwd: input.cwd, relativePath: input.subPath })
++      : null;
++    const startDir = rootTarget ? rootTarget.realTargetPath : input.cwd;
++    const maxDepth = input.maxDepth ?? 6;
++    const includeIgnored = Boolean(input.includeIgnored);
++    const ignored = new Set([".git", "node_modules", "dist", ".next", ".turbo"]);
++
++    const markdown = yield* Effect.tryPromise({
++      try: async () => {
++        const lines: string[] = [];
++        const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
++          if (depth > maxDepth) return;
++          const entries = (await NodeFSP.readdir(dir, { withFileTypes: true }))
++            .filter((entry) => includeIgnored || !ignored.has(entry.name))
++            .sort((a, b) => {
++              if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
++              return a.name.localeCompare(b.name);
++            });
++          for (let i = 0; i < entries.length; i++) {
++            const entry = entries[i]!;
++            const isLast = i === entries.length - 1;
++            const connector = isLast ? "└── " : "├── ";
++            const suffix = entry.isDirectory() ? "/" : "";
++            lines.push(`${prefix}${connector}${entry.name}${suffix}`);
++            if (entry.isDirectory()) {
++              await walk(path.join(dir, entry.name), `${prefix}${isLast ? "    " : "│   "}`, depth + 1);
++            }
++          }
++        };
++        await walk(startDir, "", 0);
++        return lines.join("\n");
++      },
++      catch: (cause) =>
++        new WorkspaceFileSystemOperationError({
++          workspaceRoot: input.cwd,
++          relativePath: input.subPath ?? ".",
++          resolvedPath: startDir,
++          operationPath: startDir,
++          operation: "read",
++          cause,
++        }),
++    });
++    return { markdown };
++  });
++
++  return WorkspaceFileSystem.of({
++    getMetadata,
++    readFile,
++    writeFile,
++    createDirectory,
++    deleteEntry,
++    renameEntry,
++    getTreeMarkdown,
++  });
+ });
+ 
+ export const layer = Layer.effect(WorkspaceFileSystem, make);
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 645942fb81..318e723dca 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -3179,6 +3179,54 @@ export const layerWsRpc = (
+                 }),
+             ),
+           ),
++        [WS_METHODS.projectsCreateDirectory]: (input) =>
++          workspaceFileSystem.createDirectory(input).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectWriteFileError({
++                  cwd: input.cwd,
++                  relativePath: input.relativePath,
++                  ...projectFileFailureContext(cause),
++                  cause,
++                }),
++            ),
++          ),
++        [WS_METHODS.projectsDeleteEntry]: (input) =>
++          workspaceFileSystem.deleteEntry(input).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectWriteFileError({
++                  cwd: input.cwd,
++                  relativePath: input.relativePath,
++                  ...projectFileFailureContext(cause),
++                  cause,
++                }),
++            ),
++          ),
++        [WS_METHODS.projectsRenameEntry]: (input) =>
++          workspaceFileSystem.renameEntry(input).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectWriteFileError({
++                  cwd: input.cwd,
++                  relativePath: input.newRelativePath,
++                  ...projectFileFailureContext(cause),
++                  cause,
++                }),
++            ),
++          ),
++        [WS_METHODS.projectsGetTreeMarkdown]: (input) =>
++          workspaceFileSystem.getTreeMarkdown(input).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectWriteFileError({
++                  cwd: input.cwd,
++                  relativePath: input.subPath ?? ".",
++                  ...projectFileFailureContext(cause),
++                  cause,
++                }),
++            ),
++          ),
+         [WS_METHODS.projectsMutate]: (mutation) =>
+           startup.enqueueCommand(mutateProject(mutation)).pipe(
+             Effect.mapError(
+diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
+index d8a748b879..11b79ab908 100644
+--- a/apps/web/src/components/AppSidebarLayout.tsx
++++ b/apps/web/src/components/AppSidebarLayout.tsx
+@@ -309,7 +309,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): ()
+         void router.navigate({ to: "/settings" });
+     }),
+   ];
++  const onT3ProOpenSettings = () => {
++    if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
++      void router.navigate({ to: "/settings" });
++  };
++  window.addEventListener("t3pro:openSettings", onT3ProOpenSettings);
+   return () => {
++    window.removeEventListener("t3pro:openSettings", onT3ProOpenSettings);
+     for (const dispose of disposers) dispose();
+   };
+ }
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index bca4f3563d..4428a063fa 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -397,6 +397,9 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
+ import { useComposerHandleContext } from "../composerHandleContext";
+ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
++import { projectWriteFileCommand, runProjectRpc } from "../state/projects";
++import { createUntitledFile } from "./files/untitledFilesStore";
++import { sendT3ProNotification } from "../lib/t3proNotifications";
+ import { assetEnvironment } from "../state/assets";
+ import { readEnvironmentScope, readPreparedConnection } from "../state/session";
+ import { useAtomCommand } from "../state/use-atom-command";
+@@ -1186,6 +1189,20 @@ export default function ChatView(props: ChatViewProps) {
+   );
+   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
+   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
++  const activeThreadEnvironmentId = activeThread?.environmentId;
++  const activeThreadProjectId = activeThread?.projectId;
++  const activeProjectRef =
++    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
++      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
++      : null;
++  const activeProject = useProject(activeProjectRef);
++  const [codeMode, setCodeMode] = useState<boolean>(() => {
++    try {
++      return window.localStorage.getItem("t3pro.activeViewMode") === "ide";
++    } catch {
++      return false;
++    }
++  });
+   const rightPanelOpen = rightPanelState.isOpen;
+   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
+     usePanelAnimationSettings();
+@@ -1194,7 +1211,7 @@ export default function ChatView(props: ChatViewProps) {
+     surfaces: rightPanelState.surfaces,
+   };
+   const rightPanelPresence = usePanelPresence(
+-    rightPanelOpen && activeThreadRef !== null,
++    (rightPanelOpen || (codeMode && activeProject !== null)) && activeThreadRef !== null,
+     rightPanelPresenceValue,
+     panelAnimationsActive,
+     activeThreadKey,
+@@ -1219,13 +1236,6 @@ export default function ChatView(props: ChatViewProps) {
+   const [chatCanvasStore] = useState(createChatCanvasStore);
+ 
+   const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
+-  const activeThreadEnvironmentId = activeThread?.environmentId;
+-  const activeThreadProjectId = activeThread?.projectId;
+-  const activeProjectRef =
+-    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
+-      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
+-      : null;
+-  const activeProject = useProject(activeProjectRef);
+   const activeProjectSettings = resolveProjectSettings(
+     settings,
+     activeProject?.id ?? null,
+@@ -3221,7 +3231,18 @@ export default function ChatView(props: ChatViewProps) {
+     });
+   };
+   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
+-  const onComposerSendStable = useStableCallback(onSend);
++  const onComposerSendStable = useStableCallback((...args: Parameters<typeof onSend>) => {
++    if ((promptRef.current ?? "").trim().toLowerCase() === "ntest") {
++      void sendT3ProNotification({
++        category: "debug",
++        title: "T3 Pro Debug Notification (ntest)",
++        body: "Native OS notification triggered by ntest debug command.",
++        ...(activeThread ? { threadId: activeThread.id, environmentId: activeThread.environmentId } : {}),
++        force: true,
++      });
++    }
++    return onSend(...args);
++  });
+   const sendPreviewAnnotation = (
+     annotation: PreviewAnnotationPayload,
+     image: ComposerImageAttachment | null,
+@@ -3444,10 +3465,278 @@ export default function ChatView(props: ChatViewProps) {
+     runShellCommand: runSideChatShellCommandStable,
+   };
+ 
++  useEffect(() => {
++    const sync = (event?: Event) => {
++      try {
++        const nextCodeMode = window.localStorage.getItem("t3pro.activeViewMode") === "ide";
++        setCodeMode(nextCodeMode);
++        if (event?.type === "t3pro:viewModeChanged" && activeThreadRef && activeProject !== null) {
++          const store = useRightPanelStore.getState();
++          const currentState = selectThreadRightPanelState(store.byThreadKey, activeThreadRef);
++          const tabsStorageKey = `t3pro.savedCodeTabs:${activeThreadKey}`;
++          if (nextCodeMode) {
++            let restoredPaths: string[] = [];
++            let restoredActivePath: string | null = null;
++            try {
++              const raw = window.localStorage.getItem(tabsStorageKey);
++              if (raw) {
++                const parsed = JSON.parse(raw) as { paths?: string[]; activePath?: string | null };
++                if (Array.isArray(parsed.paths)) restoredPaths = parsed.paths;
++                if (typeof parsed.activePath === "string") restoredActivePath = parsed.activePath;
++              }
++            } catch {}
++            for (const p of restoredPaths) {
++              if (!currentState.surfaces.some((s) => s.kind === "file" && s.relativePath === p)) {
++                openFileSurfaceStable(p);
++              }
++            }
++            const afterState = selectThreadRightPanelState(
++              useRightPanelStore.getState().byThreadKey,
++              activeThreadRef,
++            );
++            const hasFilesOrFile = afterState.surfaces.some(
++              (s) => s.kind === "files" || s.kind === "file",
++            );
++            if (!hasFilesOrFile) {
++              addFilesSurfaceStable();
++            } else {
++              const target =
++                (restoredActivePath
++                  ? afterState.surfaces.find(
++                      (s) => s.kind === "file" && s.relativePath === restoredActivePath,
++                    )
++                  : undefined) ??
++                afterState.surfaces.find((s) => s.kind === "file") ??
++                afterState.surfaces.find((s) => s.kind === "files");
++              if (target) {
++                store.activateSurface(activeThreadRef, target.id);
++              }
++            }
++            useTerminalUiStateStore.getState().setTerminalOpen(activeThreadRef, true);
++          } else {
++            const fileSurfaces = currentState.surfaces.filter(
++              (s): s is Extract<typeof s, { kind: "file" }> => s.kind === "file",
++            );
++            if (fileSurfaces.length > 0) {
++              const activeFile = fileSurfaces.find((s) => s.id === currentState.activeSurfaceId);
++              window.localStorage.setItem(
++                tabsStorageKey,
++                JSON.stringify({
++                  paths: fileSurfaces.map((s) => s.relativePath),
++                  activePath: activeFile?.relativePath ?? fileSurfaces[0]?.relativePath ?? null,
++                }),
++              );
++            }
++            for (const surface of currentState.surfaces) {
++              if (surface.kind === "files" || surface.kind === "file") {
++                store.closeSurface(activeThreadRef, surface.id);
++              }
++            }
++          }
++        }
++      } catch {}
++    };
++    const openTerminalFromBrowser = (evt: Event) => {
++      if (!activeThreadRef) return;
++      const targetCwd = (evt as CustomEvent<{ cwd?: string }>).detail?.cwd;
++      if (codeMode) {
++        useTerminalUiStateStore.getState().setTerminalOpen(activeThreadRef, true);
++        if (targetCwd) {
++          runShellCommandStable(`cd "${targetCwd}"`);
++        }
++      } else {
++        const existingTerminal = rightPanelState.surfaces.find((s) => s.kind === "terminal");
++        if (existingTerminal) {
++          useRightPanelStore.getState().activateSurface(activeThreadRef, existingTerminal.id);
++        } else {
++          addTerminalSurfaceStable();
++        }
++        if (targetCwd) {
++          runShellCommandStable(`cd "${targetCwd}"`);
++        }
++      }
++    };
++    window.addEventListener("t3pro:viewModeChanged", sync);
++    window.addEventListener("t3pro:openTerminal", openTerminalFromBrowser);
++    window.addEventListener("storage", sync);
++    return () => {
++      window.removeEventListener("t3pro:viewModeChanged", sync);
++      window.removeEventListener("t3pro:openTerminal", openTerminalFromBrowser);
++      window.removeEventListener("storage", sync);
++    };
++  }, [
++    activeProject,
++    activeThreadKey,
++    activeThreadRef,
++    addFilesSurfaceStable,
++    addTerminalSurfaceStable,
++    codeMode,
++    openFileSurfaceStable,
++    rightPanelState.surfaces,
++    runShellCommandStable,
++  ]);
++
++  const restoredThreadRef = useRef<string | null>(null);
++  useEffect(() => {
++    if (!codeMode || !activeThreadRef || !activeThreadKey || activeProject === null) return;
++    if (restoredThreadRef.current === activeThreadKey) return;
++    restoredThreadRef.current = activeThreadKey;
++    const hasFile = rightPanelState.surfaces.some((s) => s.kind === "file");
++    if (hasFile) return;
++    try {
++      const raw = window.localStorage.getItem(`t3pro.savedCodeTabs:${activeThreadKey}`);
++      if (!raw) return;
++      const parsed = JSON.parse(raw) as { paths?: string[]; activePath?: string | null };
++      if (Array.isArray(parsed.paths) && parsed.paths.length > 0) {
++        for (const p of parsed.paths) {
++          openFileSurfaceStable(p);
++        }
++        if (parsed.activePath) {
++          const target = useRightPanelStore
++            .getState()
++            .byThreadKey[activeThreadKey]?.surfaces.find(
++              (s) => s.kind === "file" && s.relativePath === parsed.activePath,
++            );
++          if (target) {
++            useRightPanelStore.getState().activateSurface(activeThreadRef, target.id);
++          }
++        }
++      }
++    } catch {}
++  }, [activeProject, activeThreadKey, activeThreadRef, codeMode, openFileSurfaceStable, rightPanelState.surfaces]);
++
++  const activeProviderDisplayName =
++    providerStatuses.find((provider) => provider.instanceId === activeProviderInstanceId)
++      ?.displayName ??
++    providerStatuses.find((provider) => provider.instanceId === activeProviderInstanceId)?.driver ??
++    "Assistant";
++  const prevRunSettledRef = useRef<boolean>(latestRunSettled);
++  const prevThreadKeyRef = useRef<string | null>(activeThreadKey);
++  const prevInputReqIdRef = useRef<string | null>(null);
++  const prevApprovalReqIdRef = useRef<string | null>(null);
++  useEffect(() => {
++    const fileSurfaces = rightPanelState.surfaces.filter(
++      (s): s is Extract<typeof s, { kind: "file" }> => s.kind === "file",
++    );
++    const activeFile = fileSurfaces.find((s) => s.id === rightPanelState.activeSurfaceId);
++    const activeSurface = rightPanelState.surfaces.find(
++      (s) => s.id === rightPanelState.activeSurfaceId,
++    );
++    const detail = {
++      workspace: activeProject?.name ?? "",
++      threadTitle: activeThread.title ?? "",
++      provider: activeProviderDisplayName,
++      isAiWorking: !latestRunSettled,
++      codeMode,
++      activeFilePath: activeFile?.relativePath ?? "",
++      activeSurfaceKind: activeSurface?.kind ?? "",
++    };
++    (window as unknown as { __t3proLastActivity?: typeof detail }).__t3proLastActivity = detail;
++    window.dispatchEvent(new CustomEvent("t3pro:activity", { detail }));
++  }, [
++    activeProject?.name,
++    activeProviderDisplayName,
++    activeThread.title,
++    codeMode,
++    latestRunSettled,
++    rightPanelState.activeSurfaceId,
++    rightPanelState.surfaces,
++  ]);
++  useEffect(() => {
++    if (!codeMode || !activeThreadKey) return;
++    const fileSurfaces = rightPanelState.surfaces.filter(
++      (s): s is Extract<typeof s, { kind: "file" }> => s.kind === "file",
++    );
++    try {
++      const activeFile = fileSurfaces.find((s) => s.id === rightPanelState.activeSurfaceId);
++      window.localStorage.setItem(
++        `t3pro.savedCodeTabs:${activeThreadKey}`,
++        JSON.stringify({
++          paths: fileSurfaces.map((s) => s.relativePath),
++          activePath: activeFile?.relativePath ?? fileSurfaces[0]?.relativePath ?? null,
++        }),
++      );
++    } catch {}
++  }, [activeThreadKey, codeMode, rightPanelState.activeSurfaceId, rightPanelState.surfaces]);
++  useEffect(() => {
++    if (prevThreadKeyRef.current !== activeThreadKey) {
++      prevThreadKeyRef.current = activeThreadKey;
++      prevRunSettledRef.current = latestRunSettled;
++      prevInputReqIdRef.current = activePendingUserInput?.requestId ?? null;
++      prevApprovalReqIdRef.current = activePendingApproval?.requestId ?? null;
++      return;
++    }
++    if (!prevRunSettledRef.current && latestRunSettled && activeThread) {
++      const errMsg = activeLatestRun?.errorMessage;
++      void sendT3ProNotification({
++        category: errMsg ? "aiError" : "aiCompleted",
++        title: errMsg
++          ? `${activeProviderDisplayName} Error: ${activeThread.title}`
++          : `${activeProviderDisplayName}: ${activeThread.title}`,
++        body: errMsg ? errMsg : "Assistant finished its response.",
++        threadId: activeThread.id,
++        environmentId: activeThread.environmentId,
++      });
++    }
++    prevRunSettledRef.current = latestRunSettled;
++  }, [activeLatestRun?.errorMessage, activePendingApproval?.requestId, activePendingUserInput?.requestId, activeProviderDisplayName, activeThread, activeThreadKey, latestRunSettled]);
++
++  useEffect(() => {
++    const reqId = activePendingUserInput?.requestId ?? null;
++    if (reqId && reqId !== prevInputReqIdRef.current && activeThread) {
++      prevInputReqIdRef.current = reqId;
++      void sendT3ProNotification({
++        category: "aiInputNeeded",
++        title: `${activeProviderDisplayName} Needs Input: ${activeThread.title}`,
++        body: activePendingUserInput?.questions?.[0]?.question ?? "The agent is waiting for your input.",
++        threadId: activeThread.id,
++        environmentId: activeThread.environmentId,
++      });
++    } else if (!reqId) {
++      prevInputReqIdRef.current = null;
++    }
++  }, [activePendingUserInput, activeProviderDisplayName, activeThread]);
++
++  useEffect(() => {
++    const reqId = activePendingApproval?.requestId ?? null;
++    if (reqId && reqId !== prevApprovalReqIdRef.current && activeThread) {
++      prevApprovalReqIdRef.current = reqId;
++      void sendT3ProNotification({
++        category: "aiApprovalNeeded",
++        title: `${activeProviderDisplayName} Approval Required: ${activeThread.title}`,
++        body: activePendingApproval?.detail ?? "An agent action needs your approval.",
++        threadId: activeThread.id,
++        environmentId: activeThread.environmentId,
++      });
++    } else if (!reqId) {
++      prevApprovalReqIdRef.current = null;
++    }
++  }, [activePendingApproval, activeProviderDisplayName, activeThread]);
++
++  const createTempMarkdownFileStable = useStableCallback(() => {
++    if (!activeWorkspaceRoot || !activeThreadRef) return;
++    openFileSurfaceStable(createUntitledFile());
++  });
++
+   if (!activeThread) {
+     return embedded ? null : <NoActiveThreadState />;
+   }
+ 
++  const chatTerminalDrawersNode = embedded ? null : (
++    <ChatTerminalDrawers
++      activeThreadKey={activeThreadKey}
++      activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
++      composerHeight={composerReservedHeight}
++      launchContext={activeTerminalLaunchContext ?? null}
++      splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
++      splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
++      newShortcutLabel={newTerminalShortcutLabel ?? undefined}
++      closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
++      keybindings={keybindings}
++      onAddTerminalContext={addTerminalContextToDraftStable}
++    />
++  );
++
+   const rightPanelContent = activeThreadRef ? (
+     <RightPanelSurfaceContent
+       surface={renderedRightPanelSurface}
+@@ -3500,9 +3789,13 @@ export default function ChatView(props: ChatViewProps) {
+         onOpenFile: openFileSurfaceStable,
+         onPendingChange: handleFilePendingChangeStable,
+       }}
++      codeMode={codeMode}
++      terminalSlot={codeMode ? chatTerminalDrawersNode : undefined}
++      onCreateTempFile={createTempMarkdownFileStable}
+     />
+   ) : null;
+   const panelToggleControlProps = {
++    codeMode,
+     terminalAvailable: activeProject !== null,
+     terminalOpen: terminalUiState.terminalOpen,
+     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
+@@ -3515,7 +3808,18 @@ export default function ChatView(props: ChatViewProps) {
+     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+     onToggleTerminal: toggleTerminalVisibilityStable,
+     onToggleThreadPanel: toggleThreadPanelStable,
+-    onToggleRightPanel: toggleRightPanelStable,
++    onToggleRightPanel: () => {
++      if (!codeMode && !rightPanelOpen && activeThreadRef) {
++        const existingTerminal = rightPanelState.surfaces.find((s) => s.kind === "terminal");
++        if (existingTerminal) {
++          useRightPanelStore.getState().activateSurface(activeThreadRef, existingTerminal.id);
++        } else {
++          addTerminalSurfaceStable();
++        }
++      } else {
++        toggleRightPanelStable();
++      }
++    },
+   } satisfies PanelLayoutControlsProps;
+   const panelToggleControls = (
+     <PanelLayoutControls
+@@ -3526,7 +3830,7 @@ export default function ChatView(props: ChatViewProps) {
+   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+   const panelLayoutControls = (
+     <WorkspaceTitlebarControls
+-      showMaximizeControl={!shouldUsePlanSidebarSheet}
++      showMaximizeControl={false}
+       rightPanelOpen={rightPanelOpen}
+       animationsActive={panelAnimationsActive}
+       maximized={rightPanelMaximized}
+@@ -3589,7 +3893,7 @@ export default function ChatView(props: ChatViewProps) {
+             {isElectron && rightPanelControlsAtRoot ? (
+               <span
+                 aria-hidden
+-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
++                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-64 [-webkit-app-region:no-drag]"
+               />
+             ) : null}
+             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+@@ -4220,41 +4524,35 @@ export default function ChatView(props: ChatViewProps) {
+             )}
+           </ThreadFindCanvas>
+         </div>
+-
+-        {embedded ? null : (
+-          <ChatTerminalDrawers
+-            activeThreadKey={activeThreadKey}
+-            activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
+-            composerHeight={composerReservedHeight}
+-            launchContext={activeTerminalLaunchContext ?? null}
+-            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+-            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+-            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+-            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+-            keybindings={keybindings}
+-            onAddTerminalContext={addTerminalContextToDraftStable}
+-          />
+-        )}
+       </div>
+ 
+       {rightPanelPresent && activeThreadRef && !embedded ? (
+         <ChatRightPanel
++          codeMode={codeMode}
++          onCreateTempFile={createTempMarkdownFileStable}
++          defaultWidth={
++            typeof window !== "undefined"
++              ? Math.round(window.innerWidth * (codeMode ? 0.5 : 0.43))
++              : undefined
++          }
+           sheet={shouldUsePlanSidebarSheet}
+           workspaceLayoutElement={workspaceLayoutElement}
+-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
++          widthStorageKey={
++            codeMode
++              ? `t3pro:code-panel-width:${activeThreadKey}`
++              : `t3pro:chat-panel-width:${activeThreadKey}`
++          }
+           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+           onCloseSheet={closePreviewPanelStable}
+-          open={rightPanelOpen}
++          open={rightPanelOpen || (codeMode && activeProject !== null)}
++          codeMode={codeMode}
++          onCreateTempFile={createTempMarkdownFileStable}
+           keybindings={keybindings}
+           getShortcutContext={getShortcutContextStable}
+           maximized={rightPanelMaximized}
+           layoutControls={
+-            rightPanelOpen ? (
++            rightPanelControlsInPanel ? (
+               <div className="mr-px flex items-center gap-1">
+-                <RightPanelMaximizeControl
+-                  maximized={rightPanelMaximized}
+-                  onToggle={toggleRightPanelMaximizedStable}
+-                />
+                 {panelToggleControls}
+               </div>
+             ) : null
+diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
+index cfc161fd4a..dc3cc6fef4 100644
+--- a/apps/web/src/components/RightPanelTabs.tsx
++++ b/apps/web/src/components/RightPanelTabs.tsx
+@@ -55,6 +55,7 @@ import {
+   TerminalSquare,
+   Volume2Icon,
+   VolumeOffIcon,
++  XIcon,
+ } from "lucide-react";
+ import {
+   type KeyboardEvent as ReactKeyboardEvent,
+@@ -118,6 +119,8 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+ 
+ export interface RightPanelTabsProps {
++  codeMode?: boolean;
++  onCreateTempFile?: () => void;
+   mode: PreviewPanelMode;
+   maximized?: boolean;
+   open?: boolean;
+@@ -988,7 +991,7 @@ function RightPanelTab(
+   const sideChatState = sideChatTabState(sideChatShell);
+   const content = (
+     <>
+-      <PanelTabCloseButton label={gt("Close {title}", { title })} onClick={() => onClose(surface)}>
++      <span className="relative flex size-4 shrink-0 items-center justify-center">
+         <SurfaceIcon
+           surface={surface}
+           previewUrl={props.previewUrl}
+@@ -1003,7 +1006,7 @@ function RightPanelTab(
+             aria-hidden
+           />
+         ) : null}
+-      </PanelTabCloseButton>
++      </span>
+       {audio === "none" || !audioRuntimeTabId ? null : (
+         <SharedTooltipTrigger
+           render={
+@@ -1085,6 +1088,17 @@ function RightPanelTab(
+           }
+         />
+       )}
++      <button
++        type="button"
++        aria-label={gt("Close {title}", { title })}
++        onClick={(event) => {
++          event.stopPropagation();
++          onClose(surface);
++        }}
++        className="cursor-pointer ml-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-opacity hover:bg-muted hover:text-foreground hover:opacity-100 group-hover/tab:opacity-100"
++      >
++        <XIcon className="size-3" />
++      </button>
+     </>
+   );
+   return (
+@@ -1156,7 +1170,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+     });
+   };
+ 
+-  const addSurfaceActions = [
++  const allSurfaceActions = [
+     {
+       label: msg("Browser"),
+       icon: Globe2,
+@@ -1227,6 +1241,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+         ]
+       : []),
+   ] as const;
++  const addSurfaceActions = props.codeMode
++    ? [
++        allSurfaceActions[0],
++        {
++          label: msg("Empty File"),
++          icon: Files,
++          shortcut: "N",
++          available: props.filesAvailable,
++          disabledReason: messages(SURFACE_DISABLED_REASONS.files),
++          onClick: () => props.onCreateTempFile?.(),
++        },
++      ]
++    : allSurfaceActions.filter(
++        (action) => action.label === msg("Browser") || action.label === msg("Terminal"),
++      );
+   const canAddSurface = addSurfaceActions.some((action) => action.available);
+ 
+   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
+@@ -1475,13 +1504,34 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+     >
+       <div
+         className={cn(
+-          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
++          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-end gap-1 pl-2",
+           props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+           ownsDesktopTitleBar && "drag-region",
+           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
+           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+         )}
++      >
++        {props.layoutControls}
++        {ownsDesktopTitleBar && !props.layoutControls ? (
++          <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
++        ) : null}
++        {ownsDesktopTitleBar ? (
++          <span
++            aria-hidden
++            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-64 [-webkit-app-region:no-drag]"
++          />
++        ) : null}
++      </div>
++      <div className="flex min-h-0 flex-1 overflow-hidden" data-t3pro-right-panel-body>
++        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
++      <div
++        className="flex h-9 min-h-9 shrink-0 items-center gap-1 border-b border-border/60 px-2"
+         data-right-panel-tabbar
++        onDoubleClick={(event) => {
++          const target = event.target as HTMLElement | null;
++          if (target?.closest('[role="tab"], button')) return;
++          props.onCreateTempFile?.();
++        }}
+       >
+         <ScrollArea
+           radius="none"
+@@ -1540,80 +1590,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+                 );
+               })}
+             </SortableTabList>
+-            {props.open !== false && canAddSurface ? (
+-              <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
+-                <MenuTrigger
+-                  ref={addSurfaceTriggerRef}
+-                  render={
+-                    <Button
+-                      aria-label={gt("Add panel surface")}
+-                      className="shrink-0"
+-                      size="icon-xs"
+-                      variant="ghost-muted"
+-                    />
+-                  }
+-                >
+-                  <Plus className="size-3.5" />
+-                </MenuTrigger>
+-                <MenuPopup
+-                  align="start"
+-                  side="bottom"
+-                  sideOffset={6}
+-                  onKeyDownCapture={handleAddSurfaceMenuKeyDown}
+-                >
+-                  {addSurfaceActions.map((action) => {
+-                    const Icon = action.icon;
+-                    if (action.label === "Browser" && action.available) {
+-                      return (
+-                        <MenuSub key={action.label}>
+-                          <MenuSubTrigger
+-                            className="[&>svg:last-child]:ms-0"
+-                            aria-keyshortcuts={action.shortcut}
+-                            onClick={(event) => {
+-                              const pointerType =
+-                                "pointerType" in event.nativeEvent &&
+-                                typeof event.nativeEvent.pointerType === "string"
+-                                  ? event.nativeEvent.pointerType
+-                                  : undefined;
+-                              if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
+-                                return;
+-                              setAddSurfaceMenuOpen(false);
+-                              action.onClick();
+-                            }}
+-                          >
+-                            <Icon />
+-                            {messages(action.label)}
+-                            <MenuShortcut>{action.shortcut}</MenuShortcut>
+-                          </MenuSubTrigger>
+-                          <MenuSubPopup className="max-w-56">
+-                            {browserProfiles.map((profile) => (
+-                              <MenuItem
+-                                key={profile.id}
+-                                onClick={() => props.onAddBrowserInProfile(profile.id)}
+-                              >
+-                                <span className="min-w-0 truncate">{profile.name}</span>
+-                              </MenuItem>
+-                            ))}
+-                          </MenuSubPopup>
+-                        </MenuSub>
+-                      );
+-                    }
+-                    return (
+-                      <SurfaceMenuItem
+-                        key={action.label}
+-                        available={action.available}
+-                        disabledReason={action.disabledReason}
+-                        shortcut={action.shortcut}
+-                        onClick={action.onClick}
+-                      >
+-                        <Icon />
+-                        {messages(action.label)}
+-                      </SurfaceMenuItem>
+-                    );
+-                  })}
+-                </MenuPopup>
+-              </Menu>
+-            ) : null}
+           </div>
+         </ScrollArea>
+         {tabScrollState.hasOverflow ? (
+@@ -1664,19 +1640,85 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+             />
+           </div>
+         ) : null}
+-        {props.layoutControls}
+-        {ownsDesktopTitleBar && !props.layoutControls ? (
+-          <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
+-        ) : null}
+-        {ownsDesktopTitleBar ? (
+-          <span
+-            aria-hidden
+-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+-          />
++        {props.open !== false && canAddSurface ? (
++          <div className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
++            <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
++              <MenuTrigger
++                ref={addSurfaceTriggerRef}
++                render={
++                  <Button
++                    aria-label={gt("Add panel surface")}
++                    className="shrink-0"
++                    size="icon-xs"
++                    variant="ghost-muted"
++                  />
++                }
++              >
++                <Plus className="size-3.5" />
++              </MenuTrigger>
++              <MenuPopup
++                align="end"
++                side="bottom"
++                sideOffset={6}
++                onKeyDownCapture={handleAddSurfaceMenuKeyDown}
++              >
++                {addSurfaceActions.map((action) => {
++                  const Icon = action.icon;
++                  if (action.label === "Browser" && action.available) {
++                    return (
++                      <MenuSub key={action.label}>
++                        <MenuSubTrigger
++                          className="[&>svg:last-child]:ms-0"
++                          aria-keyshortcuts={action.shortcut}
++                          onClick={(event) => {
++                            const pointerType =
++                              "pointerType" in event.nativeEvent &&
++                              typeof event.nativeEvent.pointerType === "string"
++                                ? event.nativeEvent.pointerType
++                                : undefined;
++                            if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
++                              return;
++                            setAddSurfaceMenuOpen(false);
++                            action.onClick();
++                          }}
++                        >
++                          <Icon />
++                          {messages(action.label)}
++                          <MenuShortcut>{action.shortcut}</MenuShortcut>
++                        </MenuSubTrigger>
++                        <MenuSubPopup className="max-w-56">
++                          {browserProfiles.map((profile) => (
++                            <MenuItem
++                              key={profile.id}
++                              onClick={() => props.onAddBrowserInProfile(profile.id)}
++                            >
++                              <span className="min-w-0 truncate">{profile.name}</span>
++                            </MenuItem>
++                          ))}
++                        </MenuSubPopup>
++                      </MenuSub>
++                    );
++                  }
++                  return (
++                    <SurfaceMenuItem
++                      key={action.label}
++                      available={action.available}
++                      disabledReason={action.disabledReason}
++                      shortcut={action.shortcut}
++                      onClick={action.onClick}
++                    >
++                      <Icon />
++                      {messages(action.label)}
++                    </SurfaceMenuItem>
++                  );
++                })}
++              </MenuPopup>
++            </Menu>
++          </div>
+         ) : null}
+       </div>
+       <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+-        {props.activeSurfaceId === null ? (
++        {props.activeSurfaceId === null && !props.codeMode ? (
+           <RightPanelEmptyState
+             onAddBrowser={props.onAddBrowser}
+             onAddBrowserInProfile={props.onAddBrowserInProfile}
+@@ -1702,6 +1744,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+           props.children
+         )}
+       </div>
++        </div>
++        {props.codeMode ? <div id="t3pro-explorer-dock" className="flex min-h-0 shrink-0" /> : null}
++      </div>
+     </PreviewPanelShell>
+   );
+ }
+diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
+index 69da3a9ddc..29c9d2ed90 100644
+--- a/apps/web/src/components/chat/ChatRightPanel.tsx
++++ b/apps/web/src/components/chat/ChatRightPanel.tsx
+@@ -30,6 +30,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+   const inlineSize = usePreviewPanelInlineSize({
+     container: workspaceLayoutElement,
+     widthStorageKey,
++    defaultWidth: tabs.defaultWidth,
+   });
+   if (!sheet) {
+     return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+diff --git a/apps/web/src/components/chat/PanelLayoutControls.tsx b/apps/web/src/components/chat/PanelLayoutControls.tsx
+index 85a1b9f4b7..6138f5ba70 100644
+--- a/apps/web/src/components/chat/PanelLayoutControls.tsx
++++ b/apps/web/src/components/chat/PanelLayoutControls.tsx
+@@ -1,9 +1,8 @@
+ import {
+-  PanelBottomIcon,
+-  PanelRightIcon,
+   SquareMenuIcon,
+   Maximize2Icon,
+   Minimize2Icon,
++  TerminalSquareIcon,
+ } from "lucide-react";
+ import { useGT } from "gt-react";
+ import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
+@@ -20,6 +19,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ const THREAD_PANEL_HEADER_INSET_PX = 12;
+ 
+ export interface PanelLayoutControlsProps {
++  codeMode?: boolean;
+   showThreadPanelControl?: boolean;
+   showTerminalControl?: boolean;
+   showRightPanelControl?: boolean;
+@@ -40,6 +40,7 @@ export interface PanelLayoutControlsProps {
+ }
+ 
+ export const PanelLayoutControls = memo(function PanelLayoutControls({
++  codeMode = false,
+   showThreadPanelControl = true,
+   showTerminalControl = true,
+   showRightPanelControl = true,
+@@ -99,50 +100,25 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
+         <SharedTooltipTrigger
+           render={<span className="flex shrink-0" />}
+           label={
+-            terminalAvailable
++            codeMode
+               ? terminalShortcutLabel
+-                ? gt("Toggle terminal drawer ({shortcut})", { shortcut: terminalShortcutLabel })
+-                : gt("Toggle terminal drawer")
+-              : gt("Terminal drawer is unavailable")
++                ? gt("Toggle terminal ({shortcut})", { shortcut: terminalShortcutLabel })
++                : gt("Toggle terminal")
++              : gt("Toggle terminal")
+           }
+           side="bottom"
+         >
+           <Toggle
+             className="shrink-0 [-webkit-app-region:no-drag]"
+-            pressed={terminalOpen}
+-            onPressedChange={onToggleTerminal}
+-            aria-label={gt("Toggle terminal drawer")}
+-            variant="ghost"
+-            size="sm"
+-            disabled={!terminalAvailable}
+-          >
+-            <PanelBottomIcon className="size-4" />
+-          </Toggle>
+-        </SharedTooltipTrigger>
+-      ) : null}
+-      {showRightPanelControl ? (
+-        <SharedTooltipTrigger
+-          render={<span className="flex shrink-0" />}
+-          label={
+-            rightPanelAvailable
+-              ? rightPanelShortcutLabel
+-                ? gt("Toggle right panel ({shortcut})", { shortcut: rightPanelShortcutLabel })
+-                : gt("Toggle right panel")
+-              : (rightPanelUnavailableLabel ?? gt("Right panel is unavailable"))
+-          }
+-          side="bottom"
+-        >
+-          <Toggle
+-            className="shrink-0 [-webkit-app-region:no-drag]"
+-            pressed={rightPanelOpen}
+-            onPressedChange={onToggleRightPanel}
+-            aria-label={gt("Toggle right panel")}
++            pressed={codeMode ? terminalOpen : rightPanelOpen}
++            onPressedChange={codeMode ? onToggleTerminal : onToggleRightPanel}
++            aria-label={gt("Toggle terminal")}
+             data-right-panel-toggle
+             variant="ghost"
+             size="sm"
+-            disabled={!rightPanelAvailable}
++            disabled={!terminalAvailable && !rightPanelAvailable}
+           >
+-            <PanelRightIcon className="size-4" />
++            <TerminalSquareIcon className="size-4" />
+           </Toggle>
+         </SharedTooltipTrigger>
+       ) : null}
+diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+index 8b4bb62322..2c9085b751 100644
+--- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
++++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+@@ -11,7 +11,7 @@ import type {
+   ThreadPullRequestLink,
+ } from "@t3tools/contracts";
+ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+-import { lazy, Suspense } from "react";
++import { lazy, Suspense, type ReactNode } from "react";
+ import { LinkedThreadPane } from "./LinkedThreadPane";
+ import SideThreadPane from "./SideThreadPane";
+ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
+@@ -86,10 +86,43 @@ export function RightPanelSurfaceContent(props: {
+   readonly issuesSupported: boolean;
+   readonly files: RightPanelFileProps;
+   readonly sideChatParentPanel: SideChatParentPanel;
++  readonly codeMode?: boolean;
++  readonly terminalSlot?: ReactNode;
++  readonly onCreateTempFile?: () => void;
+ }) {
+   const { surface, threadRef, visible, onCloseSurface } = props;
+   const gt = useGT();
+-  if (surface === null) return null;
++  if (surface === null) {
++    if (props.codeMode && props.files.projectName !== null && props.files.workspaceRoot) {
++      return (
++        <Suspense fallback={null}>
++          <FilePreviewPanel
++            key={`${props.environmentId}:${props.files.workspaceRoot}`}
++            environmentId={props.environmentId}
++            cwd={props.files.workspaceRoot}
++            projectName={props.files.projectName}
++            projectId={props.files.projectId}
++            threadRef={threadRef}
++            composerDraftTarget={props.composerDraftTarget}
++            keybindings={props.keybindings}
++            availableEditors={props.files.availableEditors}
++            openInShortcutEnabled={visible}
++            relativePath={null}
++            revealLine={null}
++            revealRequestId={0}
++            onOpenFile={props.files.onOpenFile}
++            onPendingChange={props.files.onPendingChange}
++            selectedFilePending={false}
++            workspaceMutationId={props.workspaceMutationId}
++            codeMode={props.codeMode}
++            terminalSlot={props.terminalSlot}
++            onCreateTempFile={props.onCreateTempFile}
++          />
++        </Suspense>
++      );
++    }
++    return null;
++  }
+   switch (surface.kind) {
+     case "preview":
+       return (
+@@ -302,6 +335,9 @@ export function RightPanelSurfaceContent(props: {
+             onPendingChange={files.onPendingChange}
+             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+             workspaceMutationId={props.workspaceMutationId}
++            codeMode={props.codeMode}
++            terminalSlot={props.terminalSlot}
++            onCreateTempFile={props.onCreateTempFile}
+           />
+         </Suspense>
+       );
+diff --git a/apps/web/src/components/chat/useChatTerminalActions.ts b/apps/web/src/components/chat/useChatTerminalActions.ts
+index 3c83fd02bf..0c7f0b0bf0 100644
+--- a/apps/web/src/components/chat/useChatTerminalActions.ts
++++ b/apps/web/src/components/chat/useChatTerminalActions.ts
+@@ -56,6 +56,7 @@ import { previewEnvironment } from "../../state/preview";
+ import { readEnvironmentScope } from "../../state/session";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import type { ChatShortcutCommands } from "./useChatShortcuts";
++import { sendT3ProNotification } from "../../lib/t3proNotifications";
+ const SCRIPT_TERMINAL_COLS = 120;
+ const SCRIPT_TERMINAL_ROWS = 30;
+ 
+@@ -292,14 +293,27 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
+     if (writeResult._tag === "Failure") {
+       if (!isAtomCommandInterrupted(writeResult)) {
+         const error = squashAtomCommandFailure(writeResult);
+-        setThreadError(
+-          activeThreadId,
++        const msgText =
+           thrownErrorMessage(error, m) ??
+-            m(msg('Failed to run script "{name}".', { name: script.name })),
+-        );
++          m(msg('Failed to run script "{name}".', { name: script.name }));
++        setThreadError(activeThreadId, msgText);
++        void sendT3ProNotification({
++          category: "terminalEvents",
++          title: `Script failed: ${script.name}`,
++          body: msgText,
++          threadId: activeThreadId,
++          environmentId,
++        });
+       }
+       return;
+     }
++    void sendT3ProNotification({
++      category: "terminalEvents",
++      title: `Script running: ${script.name}`,
++      body: script.command,
++      threadId: activeThreadId,
++      environmentId,
++    });
+     if (
+       script.autoOpenPreview &&
+       script.previewUrl &&
+diff --git a/apps/web/src/components/files/FileBrowserPanel.tsx b/apps/web/src/components/files/FileBrowserPanel.tsx
+index 6a77f25ac5..764269efe3 100644
+--- a/apps/web/src/components/files/FileBrowserPanel.tsx
++++ b/apps/web/src/components/files/FileBrowserPanel.tsx
+@@ -13,7 +13,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+ import * as AsyncResult from "effect/reactivity/AsyncResult";
+ import * as Cause from "effect/Cause";
+ import { T, useGT, useMessages } from "gt-react";
+-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
++import { ChevronsDownUpIcon, ChevronsUpDownIcon, FolderIcon } from "lucide-react";
+ import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+ 
+ import { Button } from "~/components/ui/button";
+@@ -47,6 +47,17 @@ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathR
+ import { loadFileAncestors } from "./loadFileAncestors";
+ import { useDirectoryEntries } from "./useDirectoryEntries";
+ import { useProjectPathSearch } from "~/state/queries";
++import { appAtomRegistry } from "~/rpc/atomRegistry";
++import {
++  projectCreateDirectoryCommand,
++  projectDeleteEntryCommand,
++  projectGetTreeMarkdownCommand,
++  projectReadFileCommand,
++  projectRenameEntryCommand,
++  projectWriteFileCommand,
++  runProjectRpc,
++} from "~/state/projects";
++import { useTerminalUiStateStore } from "~/terminalUiStateStore";
+ import { isMacPlatform } from "~/lib/utils";
+ import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
+ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+@@ -117,7 +128,7 @@ function FileSearchField({
+         data-workspace-focus-default
+         spellCheck={false}
+         onChange={(event) => props.onValueChange(event.target.value)}
+-        onKeyDown={(event) => {
++        onKeyDownCapture={(event) => {
+           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+             return;
+           if (props.value || event.repeat) {
+@@ -223,6 +234,132 @@ export default function FileBrowserPanel({
+     source: ContextMenuSource;
+   } | null>(null);
+ 
++  const [inlinePrompt, setInlinePrompt] = useState<{
++    mode: "new-file" | "new-folder" | "rename";
++    targetPath: string;
++    baseDir?: string;
++    value: string;
++  } | null>(null);
++  const inlinePromptInputRef = useRef<HTMLInputElement | null>(null);
++  const [clipboardEntry, setClipboardEntry] = useState<{
++    mode: "cut" | "copy";
++    path: string;
++    kind: "file" | "directory";
++  } | null>(null);
++  type UndoAction =
++    | { kind: "rename"; from: string; to: string }
++    | { kind: "create-file"; path: string; contents: string }
++    | { kind: "create-dir"; path: string }
++    | { kind: "delete-file"; path: string; contents: string };
++  const undoStackRef = useRef<UndoAction[]>([]);
++  const redoStackRef = useRef<UndoAction[]>([]);
++
++  useEffect(() => {
++    if (!inlinePrompt) return;
++    requestAnimationFrame(() => {
++      inlinePromptInputRef.current?.focus();
++      inlinePromptInputRef.current?.select();
++    });
++  }, [inlinePrompt?.mode, inlinePrompt?.targetPath]);
++
++  const computeDuplicatePath = (relPath: string): string => {
++    const slash = relPath.lastIndexOf("/");
++    const dir = slash >= 0 ? relPath.slice(0, slash + 1) : "";
++    const base = slash >= 0 ? relPath.slice(slash + 1) : relPath;
++    const dot = base.lastIndexOf(".");
++    if (dot > 0) {
++      return `${dir}${base.slice(0, dot)}.copy${base.slice(dot)}`;
++    }
++    return `${dir}${base}.copy`;
++  };
++
++  const runFileAction = async (action: () => Promise<void>, errorTitle: string) => {
++    try {
++      await action();
++    } catch (error) {
++      toastManager.add({
++        type: "error",
++        title: errorTitle,
++        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
++      });
++    }
++  };
++
++  const preserveExpandedForDir = useStableCallback((dir?: string) => {
++    for (const openPath of expandedPathsRef.current) {
++      pendingExpandedPaths.add(openPath);
++    }
++    const cleanDir = dir?.replace(/^\/+|\/+$/g, "");
++    if (cleanDir) {
++      const parts = cleanDir.split("/");
++      let acc = "";
++      for (const part of parts) {
++        acc = acc ? `${acc}/${part}` : part;
++        pendingExpandedPaths.add(`${acc}/`);
++      }
++    }
++    writeExpandedDirectories(expansionRoot, pendingExpandedPaths);
++  });
++
++  const submitInlinePrompt = async () => {
++    if (!inlinePrompt) return;
++    const trimmed = inlinePrompt.value.trim();
++    const current = inlinePrompt;
++    setInlinePrompt(null);
++    if (!trimmed) return;
++    if (current.mode === "new-file") {
++      const cleanInput = trimmed.replace(/^\/+/, "");
++      const targetPath =
++        current.baseDir && !cleanInput.startsWith(`${current.baseDir}/`)
++          ? `${current.baseDir}/${cleanInput}`
++          : cleanInput;
++      await runFileAction(async () => {
++        await runProjectRpc(projectWriteFileCommand, {
++          environmentId,
++          input: { cwd, relativePath: targetPath, contents: "" },
++        });
++        undoStackRef.current.push({ kind: "create-file", path: targetPath, contents: "" });
++        redoStackRef.current = [];
++        preserveExpandedForDir(current.baseDir);
++        previousTreePathsRef.current = null;
++        handleRefresh();
++        onOpenFile(targetPath);
++      }, gt("Failed to create file"));
++      return;
++    }
++    if (current.mode === "new-folder") {
++      const cleanInput = trimmed.replace(/^\/+/, "");
++      const targetPath =
++        current.baseDir && !cleanInput.startsWith(`${current.baseDir}/`)
++          ? `${current.baseDir}/${cleanInput}`
++          : cleanInput;
++      await runFileAction(async () => {
++        await runProjectRpc(projectCreateDirectoryCommand, {
++          environmentId,
++          input: { cwd, relativePath: targetPath },
++        });
++        undoStackRef.current.push({ kind: "create-dir", path: targetPath });
++        redoStackRef.current = [];
++        preserveExpandedForDir(current.baseDir);
++        previousTreePathsRef.current = null;
++        handleRefresh();
++      }, gt("Failed to create folder"));
++      return;
++    }
++    if (current.mode === "rename") {
++      if (trimmed === current.targetPath) return;
++      await runFileAction(async () => {
++        await runProjectRpc(projectRenameEntryCommand, {
++          environmentId,
++          input: { cwd, oldRelativePath: current.targetPath, newRelativePath: trimmed },
++        });
++        undoStackRef.current.push({ kind: "rename", from: current.targetPath, to: trimmed });
++        redoStackRef.current = [];
++        handleRefresh();
++      }, gt("Failed to rename entry"));
++    }
++  };
++
+   const showEntryContextMenu = useStableCallback(
+     (item: TreeContextMenuItem, context: TreeContextMenuOpenContext) => {
+       const api = readLocalApi();
+@@ -244,28 +381,267 @@ export default function FileBrowserPanel({
+         workspaceRoot: cwd,
+         isDirectory: item.kind === "directory",
+       };
+-      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
++      const fileMenuItems = fileContextMenu
++        .buildItems(fileTarget)
++        .filter((entry) => entry.id !== "open" && entry.id !== "open-with");
++      const baseDir =
++        item.kind === "directory"
++          ? relativePath
++          : relativePath.includes("/")
++            ? relativePath.slice(0, relativePath.lastIndexOf("/"))
++            : "";
++      const prefixDir = baseDir ? `${baseDir}/` : "";
+       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
+       context.close({ restoreFocus: !pointerIsFresh });
+       void settlePromise(async () => {
+         const clicked = await api.contextMenu.show(
+           [
++            { id: "new-file", label: gt("New File...") },
++            { id: "new-folder", label: gt("New Folder...") },
+             ...fileMenuItems,
+-            { id: "copy-path", label: gt("Copy path") },
+-            { id: "copy-mention", label: gt("Copy mention") },
+-            { id: "add-to-chat", label: gt("Add to chat") },
++            { id: "open-in-terminal", label: gt("Open in Terminal") },
++            { id: "cut", label: gt("Cut"), separatorBefore: true },
++            { id: "copy", label: gt("Copy") },
++            {
++              id: "paste",
++              label: gt("Paste"),
++              disabled: clipboardEntry === null,
++            },
++            {
++              id: "duplicate",
++              label: gt("Duplicate"),
++              disabled: item.kind === "directory",
++            },
++            {
++              id: "undo",
++              label: gt("Undo"),
++              separatorBefore: true,
++              disabled: undoStackRef.current.length === 0,
++            },
++            {
++              id: "redo",
++              label: gt("Redo"),
++              disabled: redoStackRef.current.length === 0,
++            },
++            { id: "copy-path", label: gt("Copy Path"), separatorBefore: true },
++            { id: "copy-tree", label: gt("Copy Directory Tree") },
++            { id: "copy-mention", label: gt("Copy Mention") },
++            { id: "add-to-chat", label: gt("Add to Chat") },
++            { id: "rename", label: gt("Rename..."), separatorBefore: true },
++            { id: "delete", label: gt("Delete"), destructive: true },
+           ],
+           position,
+           pointerIsFresh ? pointer.source : undefined,
+         );
+         if (clicked === null) return;
+-        // Open-with submenu ids are absent from the top-level item list.
+         const isFileMenuAction =
+           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
+         if (isFileMenuAction) {
+           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+           return;
+         }
++        if (clicked === "new-file") {
++          setInlinePrompt({
++            mode: "new-file",
++            targetPath: relativePath,
++            ...(baseDir ? { baseDir } : {}),
++            value: "",
++          });
++          return;
++        }
++        if (clicked === "new-folder") {
++          setInlinePrompt({
++            mode: "new-folder",
++            targetPath: relativePath,
++            ...(baseDir ? { baseDir } : {}),
++            value: "",
++          });
++          return;
++        }
++        if (clicked === "open-in-terminal") {
++          const targetDir =
++            item.kind === "directory" ? joinHostPath(cwd, relativePath) : joinHostPath(cwd, baseDir);
++          window.dispatchEvent(new CustomEvent("t3pro:openTerminal", { detail: { cwd: targetDir } }));
++          return;
++        }
++        if (clicked === "cut") {
++          setClipboardEntry({ mode: "cut", path: relativePath, kind: item.kind });
++          return;
++        }
++        if (clicked === "copy") {
++          setClipboardEntry({ mode: "copy", path: relativePath, kind: item.kind });
++          return;
++        }
++        if (clicked === "paste") {
++          if (!clipboardEntry) return;
++          const fileName = clipboardEntry.path.split("/").at(-1) ?? clipboardEntry.path;
++          let destPath = `${prefixDir}${fileName}`;
++          if (destPath === clipboardEntry.path) {
++            destPath = computeDuplicatePath(destPath);
++          }
++          await runFileAction(async () => {
++            if (clipboardEntry.mode === "cut") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: clipboardEntry.path, newRelativePath: destPath },
++              });
++              undoStackRef.current.push({
++                kind: "rename",
++                from: clipboardEntry.path,
++                to: destPath,
++              });
++              redoStackRef.current = [];
++              setClipboardEntry(null);
++            } else if (clipboardEntry.kind === "file") {
++              const readRes = await runProjectRpc(projectReadFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: clipboardEntry.path },
++              });
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: destPath, contents: readRes.contents },
++              });
++              undoStackRef.current.push({
++                kind: "create-file",
++                path: destPath,
++                contents: readRes.contents,
++              });
++              redoStackRef.current = [];
++            }
++            handleRefresh();
++          }, gt("Failed to paste"));
++          return;
++        }
++        if (clicked === "duplicate") {
++          if (item.kind === "directory") return;
++          await runFileAction(async () => {
++            const readRes = await runProjectRpc(projectReadFileCommand, {
++              environmentId,
++              input: { cwd, relativePath },
++            });
++            const copyPath = computeDuplicatePath(relativePath);
++            await runProjectRpc(projectWriteFileCommand, {
++              environmentId,
++              input: { cwd, relativePath: copyPath, contents: readRes.contents },
++            });
++            undoStackRef.current.push({
++              kind: "create-file",
++              path: copyPath,
++              contents: readRes.contents,
++            });
++            redoStackRef.current = [];
++            handleRefresh();
++            onOpenFile(copyPath);
++          }, gt("Failed to duplicate file"));
++          return;
++        }
++        if (clicked === "undo") {
++          const last = undoStackRef.current.pop();
++          if (!last) return;
++          await runFileAction(async () => {
++            if (last.kind === "rename") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: last.to, newRelativePath: last.from },
++              });
++              redoStackRef.current.push(last);
++            } else if (last.kind === "create-file" || last.kind === "create-dir") {
++              await runProjectRpc(projectDeleteEntryCommand, {
++                environmentId,
++                input: { cwd, relativePath: last.path, recursive: last.kind === "create-dir" },
++              });
++              redoStackRef.current.push(last);
++            } else if (last.kind === "delete-file") {
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: last.path, contents: last.contents },
++              });
++              redoStackRef.current.push(last);
++            }
++            handleRefresh();
++          }, gt("Failed to undo"));
++          return;
++        }
++        if (clicked === "redo") {
++          const next = redoStackRef.current.pop();
++          if (!next) return;
++          await runFileAction(async () => {
++            if (next.kind === "rename") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: next.from, newRelativePath: next.to },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "create-file") {
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path, contents: next.contents },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "create-dir") {
++              await runProjectRpc(projectCreateDirectoryCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "delete-file") {
++              await runProjectRpc(projectDeleteEntryCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path, recursive: false },
++              });
++              undoStackRef.current.push(next);
++            }
++            handleRefresh();
++          }, gt("Failed to redo"));
++          return;
++        }
++        if (clicked === "copy-tree") {
++          await runFileAction(async () => {
++            const res = await runProjectRpc(projectGetTreeMarkdownCommand, {
++              environmentId,
++              input: { cwd, ...(item.kind === "directory" ? { subPath: relativePath } : {}) },
++            });
++            await writeTextToClipboard(res.markdown);
++            toastManager.add({ type: "success", title: gt("Copied directory tree to clipboard") });
++          }, gt("Failed to copy directory tree"));
++          return;
++        }
++        if (clicked === "rename") {
++          setInlinePrompt({ mode: "rename", targetPath: relativePath, value: relativePath });
++          return;
++        }
++        if (clicked === "delete") {
++          const confirmed = window.confirm(gt("Delete {path}?", { path: relativePath }));
++          if (!confirmed) return;
++          await runFileAction(async () => {
++            let deletedContents: string | null = null;
++            if (item.kind === "file") {
++              try {
++                const readRes = await runProjectRpc(projectReadFileCommand, {
++                  environmentId,
++                  input: { cwd, relativePath },
++                });
++                deletedContents = readRes.contents;
++              } catch {
++                deletedContents = null;
++              }
++            }
++            await runProjectRpc(projectDeleteEntryCommand, {
++              environmentId,
++              input: { cwd, relativePath, recursive: item.kind === "directory" },
++            });
++            if (deletedContents !== null) {
++              undoStackRef.current.push({
++                kind: "delete-file",
++                path: relativePath,
++                contents: deletedContents,
++              });
++              redoStackRef.current = [];
++            }
++            handleRefresh();
++          }, gt("Failed to delete entry"));
++          return;
++        }
+         if (clicked === "copy-path" || clicked === "copy-mention") {
+           const copyingPath = clicked === "copy-path";
+           try {
+@@ -299,16 +675,33 @@ export default function FileBrowserPanel({
+           }
+         }
+       }).then((result) => {
+-        if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
++        if (!AsyncResult.isSuccess(result)) {
++          const err = Cause.squash(result.cause);
++          toastManager.add({
++            type: "error",
++            title: gt("File action failed"),
++            description: thrownErrorMessage(err, m) ?? gt("An error occurred."),
++          });
++        }
+       });
+     },
+   );
+ 
+   const loadingDirectoriesRef = useRef(loadingDirectories);
+   const revalidateDirectory = useStableCallback(revalidate);
++  useEffect(() => {
++    const onFocus = () => {
++      refresh();
++    };
++    window.addEventListener("focus", onFocus);
++    return () => {
++      window.removeEventListener("focus", onFocus);
++    };
++  }, [refresh]);
+   const dragMention = createFileTreeDragMentionController(
+     hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
+   );
++  const draggedPathsRef = useRef<readonly string[]>([]);
+   const { model } = useFileTree({
+     composition: {
+       contextMenu: {
+@@ -318,10 +711,42 @@ export default function FileBrowserPanel({
+         },
+       },
+     },
+-    dragAndDrop: { canDrop: () => false },
++    dragAndDrop: {
++      canDrag: (paths) => {
++        if (hostFolder) return false;
++        draggedPathsRef.current = paths;
++        return true;
++      },
++      canDrop: (event) => !hostFolder && event.draggedPaths.length > 0,
++      onDropComplete: (event) => {
++        draggedPathsRef.current = [];
++        if (hostFolder) return;
++        const destDir =
++          event.target.kind === "directory" && event.target.directoryPath
++            ? event.target.directoryPath.replace(/\/$/, "")
++            : "";
++        void runFileAction(async () => {
++          for (const dragged of event.draggedPaths) {
++            const src = dragged.replace(/\/$/, "");
++            const name = src.split("/").at(-1) ?? src;
++            const dest = destDir ? `${destDir}/${name}` : name;
++            if (dest === src || dest.startsWith(`${src}/`)) continue;
++            await runProjectRpc(projectRenameEntryCommand, {
++              environmentId,
++              input: { cwd, oldRelativePath: src, newRelativePath: dest },
++            });
++            undoStackRef.current.push({ kind: "rename", from: src, to: dest });
++            redoStackRef.current = [];
++          }
++          preserveExpandedForDir(destDir);
++          previousTreePathsRef.current = null;
++          handleRefresh();
++        }, gt("Failed to move item"));
++      },
++    },
+     density: "compact",
+     fileTreeSearchMode: "hide-non-matches",
+-    flattenEmptyDirectories: true,
++    flattenEmptyDirectories: false,
+     initialExpansion: "closed",
+     icons: T3_PIERRE_ICONS,
+     onSelectionChange: (selectedPaths) => {
+@@ -442,16 +867,17 @@ export default function FileBrowserPanel({
+           if (!expandedPathsRef.current.has(path)) {
+             expandedPathsRef.current.add(path);
+             changed = true;
+-            if (!restored && !openingPathsRef.current.has(path)) {
+-              openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
+-            }
+             void load(path.replace(/\/$/, ""));
+           }
+-          openOnlyChild(path);
+         } else {
+           if (item?.isDirectory() && expandedPathsRef.current.has(path)) setExpandAll(false);
+           openingPathsRef.current.delete(path);
+-          if (expandedPathsRef.current.delete(path)) changed = true;
++          if (expandedPathsRef.current.delete(path)) {
++            changed = true;
++            for (const pending of [...pendingExpandedPaths]) {
++              if (pending.startsWith(path)) pendingExpandedPaths.delete(pending);
++            }
++          }
+         }
+       }
+       if (changed) {
+@@ -627,26 +1053,357 @@ export default function FileBrowserPanel({
+           source: contextMenuSourceOf(event),
+         };
+       }}
++      onContextMenu={(event) => {
++        const hitRow = event.nativeEvent
++          .composedPath()
++          .some((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
++        if (hitRow) return;
++        const api = readLocalApi();
++        if (!api) return;
++        event.preventDefault();
++        const position = { x: event.clientX, y: event.clientY };
++        void settlePromise(async () => {
++          const clicked = await api.contextMenu.show(
++            [
++              { id: "new-file", label: gt("New File...") },
++              { id: "new-folder", label: gt("New Folder...") },
++              { id: "open-in-terminal", label: gt("Open in Terminal"), separatorBefore: true },
++              {
++                id: "paste",
++                label: gt("Paste"),
++                separatorBefore: true,
++                disabled: clipboardEntry === null,
++              },
++              {
++                id: "undo",
++                label: gt("Undo"),
++                separatorBefore: true,
++                disabled: undoStackRef.current.length === 0,
++              },
++              {
++                id: "redo",
++                label: gt("Redo"),
++                disabled: redoStackRef.current.length === 0,
++              },
++              { id: "copy-path", label: gt("Copy Path"), separatorBefore: true },
++              { id: "copy-tree", label: gt("Copy Directory Tree") },
++            ],
++            position,
++            contextMenuSourceOf(event),
++          );
++          if (!clicked) return;
++          if (clicked === "new-file") {
++            setInlinePrompt({ mode: "new-file", targetPath: "", value: "" });
++            return;
++          }
++          if (clicked === "new-folder") {
++            setInlinePrompt({ mode: "new-folder", targetPath: "", value: "" });
++            return;
++          }
++          if (clicked === "open-in-terminal") {
++            window.dispatchEvent(new CustomEvent("t3pro:openTerminal", { detail: { cwd } }));
++            return;
++          }
++          if (clicked === "copy-path") {
++            await writeTextToClipboard(cwd);
++            return;
++          }
++          if (clicked === "copy-tree") {
++            await runFileAction(async () => {
++              const res = await runProjectRpc(projectGetTreeMarkdownCommand, {
++                environmentId,
++                input: { cwd },
++              });
++              await writeTextToClipboard(res.markdown);
++              toastManager.add({ type: "success", title: gt("Copied directory tree to clipboard") });
++            }, gt("Failed to copy directory tree"));
++            return;
++          }
++          if (clicked === "paste" && clipboardEntry) {
++            const fileName = clipboardEntry.path.split("/").at(-1) ?? clipboardEntry.path;
++            const destPath =
++              fileName === clipboardEntry.path ? computeDuplicatePath(fileName) : fileName;
++            await runFileAction(async () => {
++              if (clipboardEntry.mode === "cut") {
++                await runProjectRpc(projectRenameEntryCommand, {
++                  environmentId,
++                  input: { cwd, oldRelativePath: clipboardEntry.path, newRelativePath: destPath },
++                });
++                undoStackRef.current.push({
++                  kind: "rename",
++                  from: clipboardEntry.path,
++                  to: destPath,
++                });
++                redoStackRef.current = [];
++                setClipboardEntry(null);
++              } else if (clipboardEntry.kind === "file") {
++                const readRes = await runProjectRpc(projectReadFileCommand, {
++                  environmentId,
++                  input: { cwd, relativePath: clipboardEntry.path },
++                });
++                await runProjectRpc(projectWriteFileCommand, {
++                  environmentId,
++                  input: { cwd, relativePath: destPath, contents: readRes.contents },
++                });
++                undoStackRef.current.push({
++                  kind: "create-file",
++                  path: destPath,
++                  contents: readRes.contents,
++                });
++                redoStackRef.current = [];
++              }
++              handleRefresh();
++            }, gt("Failed to paste"));
++          }
++        });
++      }}
+       // Capture dragstart before the tree selects the row so selection sees the drag flag.
+       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
+-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
++      onDragOver={(event) => {
++        if (hostFolder || draggedPathsRef.current.length === 0) return;
++        const hitRow = event.nativeEvent
++          .composedPath()
++          .some((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
++        if (!hitRow) {
++          event.preventDefault();
++        }
++      }}
++      onDrop={(event) => {
++        if (hostFolder || draggedPathsRef.current.length === 0) return;
++        const hitRow = event.nativeEvent
++          .composedPath()
++          .some((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
++        if (hitRow) return;
++        event.preventDefault();
++        const pathsToMove = draggedPathsRef.current;
++        draggedPathsRef.current = [];
++        void runFileAction(async () => {
++          for (const dragged of pathsToMove) {
++            const src = dragged.replace(/\/$/, "");
++            const name = src.split("/").at(-1) ?? src;
++            if (name === src) continue;
++            await runProjectRpc(projectRenameEntryCommand, {
++              environmentId,
++              input: { cwd, oldRelativePath: src, newRelativePath: name },
++            });
++            undoStackRef.current.push({ kind: "rename", from: src, to: name });
++            redoStackRef.current = [];
++          }
++          preserveExpandedForDir(destDir);
++          previousTreePathsRef.current = null;
++          handleRefresh();
++        }, gt("Failed to move item to root"));
++      }}
++      onDragEnd={() => {
++        draggedPathsRef.current = [];
++        dragMention.handleDragEnd((path) => model.getItem(path)?.deselect());
++      }}
+       onWheel={stopFollowingReveal}
+       onPointerDown={stopFollowingReveal}
+       onTouchStart={stopFollowingReveal}
+-      onKeyDown={(event) => {
++      onKeyDownCapture={(event) => {
+         stopFollowingReveal();
++        const targetEl = event.target as HTMLElement | null;
++        if (
++          inlinePrompt !== null ||
++          targetEl instanceof HTMLInputElement ||
++          targetEl instanceof HTMLTextAreaElement ||
++          targetEl?.isContentEditable
++        ) {
++          return;
++        }
+         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+-        if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
++        const keyLower = event.key.toLowerCase();
++        if (isModPressed && !event.altKey && !event.shiftKey && keyLower === "f") {
++          event.preventDefault();
++          focusSearch();
+           return;
+-        event.preventDefault();
+-        focusSearch();
++        }
++        const selectedRaw = model.getSelectedPaths().at(-1);
++        const selectedRel = selectedRaw?.replace(/\/$/, "") ?? null;
++        const selectedKind = selectedRel
++          ? (entryKindsRef.current.get(selectedRaw!) ??
++            (selectedRaw?.endsWith("/") ? "directory" : "file"))
++          : null;
++
++        if (!isModPressed && !event.altKey && !event.shiftKey && event.key === "F2" && selectedRel) {
++          event.preventDefault();
++          setInlinePrompt({ mode: "rename", targetPath: selectedRel, value: selectedRel });
++          return;
++        }
++        if (
++          !isModPressed &&
++          !event.altKey &&
++          !event.shiftKey &&
++          (event.key === "Delete" || event.key === "Backspace") &&
++          selectedRel &&
++          selectedKind
++        ) {
++          event.preventDefault();
++          const confirmed = window.confirm(gt("Delete {path}?", { path: selectedRel }));
++          if (!confirmed) return;
++          void runFileAction(async () => {
++            let deletedContents: string | null = null;
++            if (selectedKind === "file") {
++              try {
++                const readRes = await runProjectRpc(projectReadFileCommand, {
++                  environmentId,
++                  input: { cwd, relativePath: selectedRel },
++                });
++                deletedContents = readRes.contents;
++              } catch {
++                deletedContents = null;
++              }
++            }
++            await runProjectRpc(projectDeleteEntryCommand, {
++              environmentId,
++              input: { cwd, relativePath: selectedRel, recursive: selectedKind === "directory" },
++            });
++            if (deletedContents !== null) {
++              undoStackRef.current.push({
++                kind: "delete-file",
++                path: selectedRel,
++                contents: deletedContents,
++              });
++              redoStackRef.current = [];
++            }
++            handleRefresh();
++          }, gt("Failed to delete entry"));
++          return;
++        }
++        if (isModPressed && !event.altKey && !event.shiftKey && keyLower === "c" && selectedRel && selectedKind) {
++          event.preventDefault();
++          setClipboardEntry({ mode: "copy", path: selectedRel, kind: selectedKind });
++          return;
++        }
++        if (isModPressed && !event.altKey && !event.shiftKey && keyLower === "x" && selectedRel && selectedKind) {
++          event.preventDefault();
++          setClipboardEntry({ mode: "cut", path: selectedRel, kind: selectedKind });
++          return;
++        }
++        if (isModPressed && !event.altKey && !event.shiftKey && keyLower === "v" && clipboardEntry) {
++          event.preventDefault();
++          const targetDir =
++            selectedRel && selectedKind === "directory"
++              ? selectedRel
++              : selectedRel && selectedRel.includes("/")
++                ? selectedRel.slice(0, selectedRel.lastIndexOf("/"))
++                : "";
++          const prefixDir = targetDir ? `${targetDir}/` : "";
++          const fileName = clipboardEntry.path.split("/").at(-1) ?? clipboardEntry.path;
++          let destPath = `${prefixDir}${fileName}`;
++          if (destPath === clipboardEntry.path) {
++            destPath = computeDuplicatePath(destPath);
++          }
++          void runFileAction(async () => {
++            if (clipboardEntry.mode === "cut") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: clipboardEntry.path, newRelativePath: destPath },
++              });
++              undoStackRef.current.push({ kind: "rename", from: clipboardEntry.path, to: destPath });
++              redoStackRef.current = [];
++              setClipboardEntry(null);
++            } else if (clipboardEntry.kind === "file") {
++              const readRes = await runProjectRpc(projectReadFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: clipboardEntry.path },
++              });
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: destPath, contents: readRes.contents },
++              });
++              undoStackRef.current.push({
++                kind: "create-file",
++                path: destPath,
++                contents: readRes.contents,
++              });
++              redoStackRef.current = [];
++            }
++            handleRefresh();
++          }, gt("Failed to paste"));
++          return;
++        }
++        if (isModPressed && !event.altKey && !event.shiftKey && keyLower === "z") {
++          const last = undoStackRef.current.pop();
++          if (!last) return;
++          event.preventDefault();
++          void runFileAction(async () => {
++            if (last.kind === "rename") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: last.to, newRelativePath: last.from },
++              });
++              redoStackRef.current.push(last);
++            } else if (last.kind === "create-file" || last.kind === "create-dir") {
++              await runProjectRpc(projectDeleteEntryCommand, {
++                environmentId,
++                input: { cwd, relativePath: last.path, recursive: last.kind === "create-dir" },
++              });
++              redoStackRef.current.push(last);
++            } else if (last.kind === "delete-file") {
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: last.path, contents: last.contents },
++              });
++              redoStackRef.current.push(last);
++            }
++            handleRefresh();
++          }, gt("Failed to undo"));
++          return;
++        }
++        if (
++          isModPressed &&
++          !event.altKey &&
++          (keyLower === "y" || (event.shiftKey && keyLower === "z"))
++        ) {
++          const next = redoStackRef.current.pop();
++          if (!next) return;
++          event.preventDefault();
++          void runFileAction(async () => {
++            if (next.kind === "rename") {
++              await runProjectRpc(projectRenameEntryCommand, {
++                environmentId,
++                input: { cwd, oldRelativePath: next.from, newRelativePath: next.to },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "create-file") {
++              await runProjectRpc(projectWriteFileCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path, contents: next.contents },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "create-dir") {
++              await runProjectRpc(projectCreateDirectoryCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path },
++              });
++              undoStackRef.current.push(next);
++            } else if (next.kind === "delete-file") {
++              await runProjectRpc(projectDeleteEntryCommand, {
++                environmentId,
++                input: { cwd, relativePath: next.path, recursive: false },
++              });
++              undoStackRef.current.push(next);
++            }
++            handleRefresh();
++          }, gt("Failed to redo"));
++        }
+       }}
+     >
++      <div
++        className="flex h-8 min-h-8 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2.5 text-xs font-medium text-foreground"
++        data-t3pro-explorer-header
++      >
++        <span className="flex min-w-0 items-center gap-1.5 truncate">
++          <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
++          <span className="truncate">{projectName}</span>
++        </span>
++      </div>
+       <div
+         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
+         data-surface-subheader
+       >
+-        <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
+         <FileSearchField
+           ref={searchInputRef}
+           name="project-files-search"
+@@ -655,35 +1412,50 @@ export default function FileBrowserPanel({
+           onValueChange={handleSearchValueChange}
+           onClose={closeSearch}
+         />
+-        {directoryPaths.length > 0 && !hostFolder ? (
+-          <SharedTooltipTrigger
+-            render={
+-              <Button
+-                type="button"
+-                size="icon-xs"
+-                variant="ghost"
+-                aria-label={
+-                  expandAll || allDirectoriesExpanded
+-                    ? gt("Collapse all folders")
+-                    : gt("Expand all folders")
+-                }
+-                onClick={toggleAllDirectories}
+-              />
++      </div>
++      {inlinePrompt ? (
++        <form
++          className="flex shrink-0 items-center gap-1.5 border-b border-border/60 bg-background px-2 py-1.5"
++          onSubmit={(event) => {
++            event.preventDefault();
++            void submitInlinePrompt();
++          }}
++        >
++          {inlinePrompt.baseDir ? (
++            <span className="max-w-[140px] shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
++              {inlinePrompt.baseDir}/
++            </span>
++          ) : null}
++          <input
++            ref={inlinePromptInputRef}
++            type="text"
++            value={inlinePrompt.value}
++            onChange={(event) =>
++              setInlinePrompt((prev) => (prev ? { ...prev, value: event.target.value } : null))
+             }
+-            label={
+-              expandAll || allDirectoriesExpanded
+-                ? gt("Collapse all folders")
+-                : gt("Expand all folders")
++            onKeyDownCapture={(event) => {
++              if (event.key === "Escape") {
++                event.preventDefault();
++                setInlinePrompt(null);
++              }
++            }}
++            placeholder={
++              inlinePrompt.mode === "new-file"
++                ? gt("New file path...")
++                : inlinePrompt.mode === "new-folder"
++                  ? gt("New folder path...")
++                  : gt("Rename path...")
+             }
+-          >
+-            {allDirectoriesExpanded ? (
+-              <ChevronsDownUpIcon className="size-3.5" />
+-            ) : (
+-              <ChevronsUpDownIcon className="size-3.5" />
+-            )}
+-          </SharedTooltipTrigger>
+-        ) : null}
+-      </div>
++            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-xs text-foreground outline-none focus:border-ring"
++          />
++          <Button type="submit" size="xs" variant="secondary">
++            {inlinePrompt.mode === "rename" ? gt("Rename") : gt("Create")}
++          </Button>
++          <Button type="button" size="xs" variant="ghost" onClick={() => setInlinePrompt(null)}>
++            {gt("Cancel")}
++          </Button>
++        </form>
++      ) : null}
+       {error || pathSearch.error ? (
+         <button
+           type="button"
+diff --git a/apps/web/src/components/files/FileExplorerPane.tsx b/apps/web/src/components/files/FileExplorerPane.tsx
+index e06dd0f952..63520eb9e2 100644
+--- a/apps/web/src/components/files/FileExplorerPane.tsx
++++ b/apps/web/src/components/files/FileExplorerPane.tsx
+@@ -45,7 +45,7 @@ export function FileExplorerPane({
+   return (
+     <aside
+       ref={(host) => {
+-        const row = host?.parentElement;
++        const row = host?.closest("[data-t3pro-right-panel-body]") ?? host?.parentElement;
+         if (!row || !resizable) return;
+         const measure = () => {
+           const initialWidth = Math.max(
+diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
+index 467849567f..ddeff8c7a4 100644
+--- a/apps/web/src/components/files/FilePreviewPanel.tsx
++++ b/apps/web/src/components/files/FilePreviewPanel.tsx
+@@ -58,8 +58,12 @@ import {
+   useState,
+   type ComponentProps,
+   type KeyboardEvent as ReactKeyboardEvent,
++  type MouseEvent as ReactMouseEvent,
+   type RefObject,
+ } from "react";
++import { createPortal } from "react-dom";
++import { readLocalApi } from "~/localApi";
++import { useTerminalUiStateStore } from "~/terminalUiStateStore";
+ 
+ import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
+ import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+@@ -101,7 +105,7 @@ import { PreviewImage } from "./PreviewImage";
+ import FileBrowserPanel from "./FileBrowserPanel";
+ import { FileExplorerPane } from "./FileExplorerPane";
+ import { FileBreadcrumbs } from "./FileBreadcrumbs";
+-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
++import { breadcrumbPathOf, joinHostPath, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+ import { ChunkedMarkdown } from "./ChunkedMarkdown";
+ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+ import {
+@@ -137,7 +141,20 @@ import {
+   workspaceAssetResource,
+ } from "./filePreviewMode";
+ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
++import {
++  changeFileSaveSession,
++  flushFileSaveSession,
++  isAutoSaveEnabled,
++  useFileSaveSession,
++} from "./fileSaveSessions";
++import {
++  displayUntitledName,
++  getUntitledContents,
++  isUntitledPath,
++  removeUntitledFile,
++  setUntitledContents,
++} from "./untitledFilesStore";
++import { projectWriteFileCommand, runProjectRpc } from "~/state/projects";
+ import { revisionedQuery } from "~/state/revisionedQuery";
+ import {
+   getOptimisticProjectFileQueryData,
+@@ -170,6 +187,9 @@ interface FilePreviewPanelProps {
+   onPendingChange: (relativePath: string, pending: boolean) => void;
+   selectedFilePending: boolean;
+   workspaceMutationId: string | null;
++  codeMode?: boolean;
++  terminalSlot?: ReactNode;
++  onCreateTempFile?: () => void;
+ }
+ 
+ const MermaidFilePreview = lazy(() =>
+@@ -886,6 +906,9 @@ interface EditableFileSurfaceProps {
+   onPostRender: FilePostRender;
+   onPendingChange: (relativePath: string, pending: boolean) => void;
+   onEditorChange: (editor: FileEditor | null) => void;
++  onRevealInExplorer?: () => void;
++  onOpenInTerminal?: () => void;
++  onToggleWordWrap?: () => void;
+ }
+ 
+ interface FileSelectionOverride {
+@@ -906,6 +929,9 @@ function EditableFileSurface({
+   onPostRender,
+   onPendingChange,
+   onEditorChange,
++  onRevealInExplorer,
++  onOpenInTerminal,
++  onToggleWordWrap,
+ }: EditableFileSurfaceProps) {
+   const messages = useMessages();
+   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+@@ -926,6 +952,7 @@ function EditableFileSurface({
+   const surfaceRef = useRef<HTMLDivElement>(null);
+   const selectionFrameRef = useRef<number | null>(null);
+   const saveTarget = { environmentId, cwd, relativePath };
++  const untitled = isUntitledPath(relativePath);
+   useFileSaveSession(saveTarget, onPendingChange);
+   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
+   const [externalFile, setExternalFile] = useState(() =>
+@@ -954,9 +981,18 @@ function EditableFileSurface({
+     file,
+     lineAnnotations: nextLineAnnotations,
+   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
++    if (untitled) {
++      setEditedContents(file.contents);
++      setUntitledContents(relativePath, file.contents);
++      onPendingChange(relativePath, true);
++      return;
++    }
+     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+     setEditedContents(file.contents);
+     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
++    if (!isAutoSaveEnabled()) {
++      onPendingChange(relativePath, true);
++    }
+     changeFileSaveSession(saveTarget, file.contents);
+     if (!nextLineAnnotations) return;
+     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+@@ -1099,9 +1135,142 @@ function EditableFileSurface({
+     });
+   };
+ 
++  const getDeepActiveElement = (): Element | null => {
++    let active: Element | null = document.activeElement;
++    while (active && active.shadowRoot && active.shadowRoot.activeElement) {
++      active = active.shadowRoot.activeElement;
++    }
++    return active;
++  };
++
++  const getEditorSelectionText = (): string => {
++    const active = getDeepActiveElement();
++    if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
++      return active.value.slice(active.selectionStart ?? 0, active.selectionEnd ?? 0);
++    }
++    const rootNode = active?.getRootNode();
++    if (rootNode instanceof ShadowRoot && "getSelection" in rootNode) {
++      const sel = (rootNode as unknown as { getSelection?: () => Selection | null }).getSelection?.();
++      if (sel) return sel.toString();
++    }
++    return window.getSelection()?.toString() ?? "";
++  };
++
++  const handleEditorKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
++    const active = getDeepActiveElement();
++    const isTextarea = active instanceof HTMLTextAreaElement;
++    const isEditable = isTextarea || (active instanceof HTMLElement && active.isContentEditable);
++    if (!isEditable) return;
++
++    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
++      event.preventDefault();
++      event.stopPropagation();
++      const indent = "  ";
++      if (isTextarea) {
++        const start = active.selectionStart ?? 0;
++        const end = active.selectionEnd ?? 0;
++        if (event.shiftKey) {
++          const lineStart = active.value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
++          const lineSlice = active.value.slice(lineStart, end);
++          if (lineSlice.startsWith(indent)) {
++            active.setSelectionRange(lineStart, lineStart + indent.length);
++            document.execCommand("delete");
++          } else if (lineSlice.startsWith("\t") || lineSlice.startsWith(" ")) {
++            active.setSelectionRange(lineStart, lineStart + 1);
++            document.execCommand("delete");
++          }
++        } else {
++          document.execCommand("insertText", false, indent);
++        }
++      } else if (!event.shiftKey) {
++        document.execCommand("insertText", false, indent);
++      }
++      return;
++    }
++
++    if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
++      if (isTextarea) {
++        const start = active.selectionStart ?? 0;
++        const lineStart = active.value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
++        const currentLine = active.value.slice(lineStart, start);
++        const leadingMatch = currentLine.match(/^[\t ]*/);
++        const leading = leadingMatch ? leadingMatch[0] : "";
++        if (leading.length > 0) {
++          event.preventDefault();
++          event.stopPropagation();
++          document.execCommand("insertText", false, `\n${leading}`);
++        }
++      }
++    }
++  };
++
++  const handleEditorContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
++    const api = readLocalApi();
++    if (!api) return;
++    event.preventDefault();
++    event.stopPropagation();
++    const position = { x: event.clientX, y: event.clientY };
++    const selectedText = getEditorSelectionText();
++    const hasSelection = selectedText.length > 0;
++    void api.contextMenu
++      .show(
++        [
++          { id: "cut", label: "Cut", disabled: !hasSelection },
++          { id: "copy", label: "Copy", disabled: !hasSelection },
++          { id: "copy-trim", label: "Copy and Trim", disabled: !hasSelection },
++          { id: "paste", label: "Paste" },
++          { id: "reveal-explorer", label: "Reveal in File Explorer", separatorBefore: true },
++          { id: "open-terminal", label: "Open in Terminal" },
++          { id: "toggle-wrap", label: "Toggle Word Wrap (Alt+Z)", separatorBefore: true },
++        ],
++        position,
++        "mouse",
++      )
++      .then(async (clicked) => {
++        if (!clicked) return;
++        if (clicked === "cut") {
++          if (selectedText) {
++            await navigator.clipboard.writeText(selectedText);
++            document.execCommand("delete");
++          }
++          return;
++        }
++        if (clicked === "copy") {
++          if (selectedText) await navigator.clipboard.writeText(selectedText);
++          return;
++        }
++        if (clicked === "copy-trim") {
++          if (selectedText) await navigator.clipboard.writeText(selectedText.trim());
++          return;
++        }
++        if (clicked === "paste") {
++          const text = await navigator.clipboard.readText();
++          if (text) document.execCommand("insertText", false, text);
++          return;
++        }
++        if (clicked === "reveal-explorer") {
++          onRevealInExplorer?.();
++          return;
++        }
++        if (clicked === "open-terminal") {
++          onOpenInTerminal?.();
++          return;
++        }
++        if (clicked === "toggle-wrap") {
++          onToggleWordWrap?.();
++        }
++      })
++      .catch(() => {});
++  };
++
+   return (
+     <EditProvider createEditor={createFileEditor}>
+-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
++      <div
++        ref={surfaceRef}
++        className="flex min-h-0 flex-1"
++        onKeyDownCapture={handleEditorKeyDownCapture}
++        onContextMenu={handleEditorContextMenu}
++      >
+         <Virtualizer
+           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
+           config={{
+@@ -1212,6 +1381,7 @@ function RenderedMarkdownSurface({
+   workspaceMutationId: string | null;
+ }) {
+   const saveTarget = { environmentId, cwd, relativePath };
++  const untitled = isUntitledPath(relativePath);
+   useFileSaveSession(saveTarget, onPendingChange);
+   const onTaskListChange = readOnly
+     ? undefined
+@@ -1279,6 +1449,9 @@ export default function FilePreviewPanel({
+   onPendingChange,
+   selectedFilePending,
+   workspaceMutationId,
++  codeMode = false,
++  terminalSlot,
++  onCreateTempFile,
+ }: FilePreviewPanelProps) {
+   const relativePath =
+     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
+@@ -1289,6 +1462,24 @@ export default function FilePreviewPanel({
+   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
+   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
+   const wordWrap = wordWrapOverride ?? defaultWordWrap;
++  const [explorerDockEl, setExplorerDockEl] = useState<HTMLElement | null>(null);
++  useEffect(() => {
++    if (!codeMode) {
++      setExplorerDockEl(null);
++      return;
++    }
++    setExplorerDockEl(document.getElementById("t3pro-explorer-dock"));
++  }, [codeMode]);
++  useEffect(() => {
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "z") {
++        event.preventDefault();
++        setWordWrapOverride((prev) => !(prev ?? defaultWordWrap));
++      }
++    };
++    window.addEventListener("keydown", onKeyDown);
++    return () => window.removeEventListener("keydown", onKeyDown);
++  }, [defaultWordWrap]);
+   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
+@@ -1318,20 +1509,64 @@ export default function FilePreviewPanel({
+     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
+   const fileAccess = useFilesystemReadAccess(environmentId, m);
+   const { canReadFiles } = fileAccess;
+-  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
++  const isUntitled = isUntitledPath(relativePath);
++  const [saveAsValue, setSaveAsValue] = useState<string | null>(null);
++  const saveAsInputRef = useRef<HTMLInputElement | null>(null);
++  useEffect(() => {
++    if (saveAsValue === null) return;
++    requestAnimationFrame(() => {
++      saveAsInputRef.current?.focus();
++      saveAsInputRef.current?.select();
++    });
++  }, [saveAsValue !== null]);
++  useEffect(() => {
++    const onSaveKeyDown = (event: KeyboardEvent) => {
++      const isMod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
++      if (!isMod || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
++      if (!relativePath) return;
++      event.preventDefault();
++      event.stopPropagation();
++      if (isUntitledPath(relativePath)) {
++        setSaveAsValue(`${displayUntitledName(relativePath).toLowerCase()}.md`);
++      } else {
++        const latest = getProjectFileContents(environmentId, cwd, relativePath);
++        if (latest !== undefined && latest !== null) {
++          flushFileSaveSession({ environmentId, cwd, relativePath }, latest);
++          onPendingChange(relativePath, false);
++          toastManager.add({ type: "success", title: gt("Saved {name}", { name: relativePath }) });
++        }
++      }
++    };
++    window.addEventListener("keydown", onSaveKeyDown, true);
++    return () => window.removeEventListener("keydown", onSaveKeyDown, true);
++  }, [cwd, environmentId, gt, onPendingChange, relativePath]);
++  const hasWriteScope = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
++  const canWriteFiles = isUntitled || hasWriteScope;
+   const file = useProjectFileQuery(
+     environmentId,
+     cwd,
+     relativePath,
+-    attachment === undefined && relativePath !== null,
++    attachment === undefined && relativePath !== null && !isUntitled,
+     m,
+   );
++  const effectiveFileData = isUntitled
++    ? {
++        relativePath: displayUntitledName(relativePath),
++        contents: getUntitledContents(relativePath),
++        byteLength: getUntitledContents(relativePath).length,
++        truncated: false,
++      }
++    : file.data;
+   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
+   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
+   // roots; folderTrail keeps descendants.
+   const breadcrumbPath =
+-    attachment !== undefined ? null : (relativePath ?? (folderTrail === undefined ? null : ""));
++    attachment !== undefined
++      ? null
++      : isUntitled
++        ? displayUntitledName(relativePath)
++        : (relativePath ?? (folderTrail === undefined ? null : ""));
+   // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
+   const breadcrumbTrail =
+     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
+@@ -1714,6 +1949,63 @@ export default function FilePreviewPanel({
+           ) : null}
+         </div>
+       ) : null}
++      {saveAsValue !== null && isUntitled && relativePath ? (
++        <form
++          className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 py-1.5"
++          onSubmit={(event) => {
++            event.preventDefault();
++            const trimmed = saveAsValue.trim();
++            if (!trimmed) return;
++            const contents = getUntitledContents(relativePath);
++            setSaveAsValue(null);
++            void runProjectRpc(projectWriteFileCommand, {
++              environmentId,
++              input: { cwd, relativePath: trimmed, contents },
++            })
++              .then(() => {
++                removeUntitledFile(relativePath);
++                onPendingChange(relativePath, false);
++                onOpenFile(trimmed);
++                toastManager.add({ type: "success", title: gt("Saved {name}", { name: trimmed }) });
++              })
++              .catch((error) => {
++                toastManager.add({
++                  type: "error",
++                  title: gt("Failed to save file"),
++                  description: thrownErrorMessage(error, m) ?? trimmed,
++                });
++              });
++          }}
++        >
++          <span className="text-xs text-muted-foreground">{gt("Save as:")}</span>
++          <input
++            ref={saveAsInputRef}
++            type="text"
++            value={saveAsValue}
++            onChange={(event) => setSaveAsValue(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key === "Escape") {
++                event.preventDefault();
++                setSaveAsValue(null);
++              }
++            }}
++            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-xs text-foreground outline-none focus:border-ring"
++          />
++          <button
++            type="submit"
++            className="h-7 rounded-md bg-secondary px-2.5 text-xs font-medium text-foreground hover:bg-secondary/80"
++          >
++            {gt("Save")}
++          </button>
++          <button
++            type="button"
++            onClick={() => setSaveAsValue(null)}
++            className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
++          >
++            {gt("Cancel")}
++          </button>
++        </form>
++      ) : null}
+       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
+         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
+           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
+@@ -1734,8 +2026,12 @@ export default function FilePreviewPanel({
+       ) : null}
+       <div className="flex min-h-0 flex-1 overflow-hidden">
+         <div
+-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
++          className={cn(
++            "min-w-0 flex-1 flex-col overflow-hidden",
++            previewPath || codeMode ? "flex" : "hidden",
++          )}
+         >
++          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+           {mayOpenEditor ? (
+             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
+             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.
+@@ -1870,14 +2166,14 @@ export default function FilePreviewPanel({
+                 ) : null}
+               </div>
+             </div>
+-          ) : relativePath && file.data === null ? (
++          ) : relativePath && effectiveFileData === null ? (
+             <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
+               <Spinner size="lg" />
+             </div>
+-          ) : relativePath && file.data ? (
++          ) : relativePath && effectiveFileData ? (
+             renderMermaid ? (
+               <Suspense fallback={<FileSurfaceLoading />}>
+-                <MermaidFilePreview text={file.data.contents} />
++                <MermaidFilePreview text={effectiveFileData.contents} />
+               </Suspense>
+             ) : isMarkdown && renderMarkdown ? (
+               <RenderedMarkdownSurface
+@@ -1886,23 +2182,23 @@ export default function FilePreviewPanel({
+                 cwd={cwd}
+                 relativePath={relativePath}
+                 threadRef={threadRef}
+-                contents={file.data.contents}
++                contents={effectiveFileData.contents}
+                 workspaceMutationId={workspaceMutationId}
+-                readOnly={file.data.truncated || isHostFile || !canWriteFiles}
++                readOnly={effectiveFileData.truncated || isHostFile || !canWriteFiles}
+                 onPendingChange={onPendingChange}
+               />
+             ) : tableDelimiter && renderTable ? (
+               <DelimitedTablePreview
+                 key={relativePath}
+                 name={relativePath}
+-                text={file.data.contents}
++                text={effectiveFileData.contents}
+                 delimiter={tableDelimiter}
+               />
+-            ) : file.data.truncated || isHostFile || !canWriteFiles ? (
++            ) : effectiveFileData.truncated || isHostFile || !canWriteFiles ? (
+               <SourceFilePreview
+                 name={relativePath}
+-                text={file.data.contents}
+-                cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}
++                text={effectiveFileData.contents}
++                cacheKey={projectFileCacheKey(cwd, relativePath, effectiveFileData.contents)}
+                 onPostRender={fileLineReveal("codeView")}
+                 wordWrap={wordWrap}
+               />
+@@ -1915,54 +2211,84 @@ export default function FilePreviewPanel({
+                   cwd={cwd}
+                   relativePath={relativePath}
+                   composerDraftTarget={composerDraftTarget}
+-                  contents={file.data.contents}
++                  contents={effectiveFileData.contents}
+                   resolvedTheme={resolvedTheme}
+                   revealRequestId={revealRequestId}
+                   wordWrap={wordWrap}
+                   onPostRender={fileLineReveal("virtualizer")}
+                   onPendingChange={onPendingChange}
+                   onEditorChange={handleEditorChangeStable}
++                  onRevealInExplorer={() => {
++                    if (!explorerOpen) toggleExplorer();
++                    if (relativePath) onOpenFile(relativePath);
++                  }}
++                  onOpenInTerminal={() => {
++                    const dir = relativePath.includes("/")
++                      ? joinHostPath(cwd, relativePath.slice(0, relativePath.lastIndexOf("/")))
++                      : cwd;
++                    void navigator.clipboard?.writeText(`cd "${dir}"`).catch(() => {});
++                    useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
++                  }}
++                  onToggleWordWrap={() => setWordWrapOverride(!wordWrap)}
+                 />
+               </DiffWorkerPoolProvider>
+             )
+-          ) : null}
+-        </div>
+-        {showExplorer ? (
+-          <FileExplorerPane resizable={Boolean(previewPath)}>
++          ) : codeMode ? (
+             <div
+-              className="contents"
+-              onClick={focusEditorOnTreeRowClickOrEnter}
+-              onKeyDown={(event) => {
+-                if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
+-              }}
++              className="flex min-h-0 flex-1 select-none items-center justify-center p-6 text-xs text-muted-foreground"
++              onDoubleClick={() => onCreateTempFile?.()}
+             >
+-              <FileBrowserPanel
+-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
+-                environmentId={environmentId}
+-                cwd={hostFolderPath ?? cwd}
+-                projectName={hostFolderPath ?? projectName}
+-                hostFolder={hostFolderPath !== null}
+-                selectedPath={
+-                  hostFolderPath === null
+-                    ? relativePath
+-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+-                }
+-                selectedPathRevealId={revealRequestId}
+-                onOpenFile={onOpenFile}
+-                answersPanelFind={!previewPath}
+-                workspaceMutationId={workspaceMutationId}
+-                {...(previewPath && !isMedia && !isPdf
+-                  ? {
+-                      onRefreshSelectedFile: () => {
+-                        if (!isDocument) file.refresh();
+-                        setFileRefreshRevision((value) => value + 1);
+-                      },
+-                    }
+-                  : {})}
+-              />
++              Select a file from {projectName} or double-click to create a file.
+             </div>
+-          </FileExplorerPane>
+-        ) : null}
++          ) : null}
++          </div>
++          {codeMode && terminalSlot ? (
++            <div className="shrink-0 border-t border-border/60">{terminalSlot}</div>
++          ) : null}
++        </div>
++        {(() => {
++          if (!showExplorer) return null;
++          const explorerNode = (
++            <FileExplorerPane
++              resizable={Boolean(previewPath) || codeMode}
++              defaultWidthFraction={codeMode ? 1 / 3 : undefined}
++            >
++              <div
++                className="contents"
++                onDoubleClick={focusEditorOnTreeRowClickOrEnter}
++                onKeyDown={(event) => {
++                  if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
++                }}
++              >
++                <FileBrowserPanel
++                  key={`${environmentId}:${hostFolderPath ?? cwd}`}
++                  environmentId={environmentId}
++                  cwd={hostFolderPath ?? cwd}
++                  projectName={hostFolderPath ?? projectName}
++                  hostFolder={hostFolderPath !== null}
++                  selectedPath={
++                    hostFolderPath === null
++                      ? relativePath
++                      : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
++                  }
++                  selectedPathRevealId={revealRequestId}
++                  onOpenFile={onOpenFile}
++                  answersPanelFind={!previewPath}
++                  workspaceMutationId={workspaceMutationId}
++                  {...(previewPath && !isMedia && !isPdf
++                    ? {
++                        onRefreshSelectedFile: () => {
++                          if (!isDocument) file.refresh();
++                          setFileRefreshRevision((value) => value + 1);
++                        },
++                      }
++                    : {})}
++                />
++              </div>
++            </FileExplorerPane>
++          );
++          return explorerDockEl ? createPortal(explorerNode, explorerDockEl) : explorerNode;
++        })()}
+       </div>
+     </div>
+   );
+diff --git a/apps/web/src/components/files/fileSaveSessions.ts b/apps/web/src/components/files/fileSaveSessions.ts
+index 69550e3ba7..06080d43dd 100644
+--- a/apps/web/src/components/files/fileSaveSessions.ts
++++ b/apps/web/src/components/files/fileSaveSessions.ts
+@@ -173,6 +173,22 @@ export function useFileSaveSession(
+   );
+ }
+ 
++export function isAutoSaveEnabled(): boolean {
++  try {
++    const raw = window.localStorage.getItem("t3pro.prefs");
++    if (!raw) return true;
++    const parsed = JSON.parse(raw) as { autoSave?: unknown };
++    return parsed.autoSave !== false;
++  } catch {
++    return true;
++  }
++}
++
+ export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
++  if (!isAutoSaveEnabled()) return;
++  fileSaveSessions.change(target, contents);
++}
++
++export function flushFileSaveSession(target: FileSaveTarget, contents: string): void {
+   fileSaveSessions.change(target, contents);
+ }
+diff --git a/apps/web/src/components/files/untitledFilesStore.ts b/apps/web/src/components/files/untitledFilesStore.ts
+new file mode 100644
+index 0000000000..14e18023c6
+--- /dev/null
++++ b/apps/web/src/components/files/untitledFilesStore.ts
+@@ -0,0 +1,69 @@
++const STORAGE_KEY = "t3pro.untitledBuffers";
++export const UNTITLED_PREFIX = "__untitled__/";
++
++interface PersistedUntitledState {
++  counter: number;
++  buffers: Record<string, string>;
++}
++
++function loadState(): PersistedUntitledState {
++  try {
++    if (typeof window !== "undefined") {
++      const raw = window.localStorage.getItem(STORAGE_KEY);
++      if (raw) {
++        const parsed = JSON.parse(raw) as Partial<PersistedUntitledState>;
++        return {
++          counter: typeof parsed.counter === "number" && parsed.counter >= 1 ? parsed.counter : 1,
++          buffers: parsed.buffers && typeof parsed.buffers === "object" ? parsed.buffers : {},
++        };
++      }
++    }
++  } catch {
++    // Ignore storage read errors.
++  }
++  return { counter: 1, buffers: {} };
++}
++
++function saveState(state: PersistedUntitledState): void {
++  try {
++    if (typeof window !== "undefined") {
++      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
++    }
++  } catch {
++    // Ignore storage write errors.
++  }
++}
++
++export function isUntitledPath(path: string | null | undefined): path is string {
++  return typeof path === "string" && path.startsWith(UNTITLED_PREFIX);
++}
++
++export function displayUntitledName(path: string): string {
++  return isUntitledPath(path) ? path.slice(UNTITLED_PREFIX.length) : path;
++}
++
++export function createUntitledFile(): string {
++  const state = loadState();
++  const name = `Untitled-${state.counter}`;
++  const key = `${UNTITLED_PREFIX}${name}`;
++  state.counter += 1;
++  state.buffers[key] = "";
++  saveState(state);
++  return key;
++}
++
++export function getUntitledContents(path: string): string {
++  return loadState().buffers[path] ?? "";
++}
++
++export function setUntitledContents(path: string, contents: string): void {
++  const state = loadState();
++  state.buffers[path] = contents;
++  saveState(state);
++}
++
++export function removeUntitledFile(path: string): void {
++  const state = loadState();
++  delete state.buffers[path];
++  saveState(state);
++}
+diff --git a/apps/web/src/components/preview/RightPanelResizeHandle.tsx b/apps/web/src/components/preview/RightPanelResizeHandle.tsx
+index 616adf12a2..bd043d29d4 100644
+--- a/apps/web/src/components/preview/RightPanelResizeHandle.tsx
++++ b/apps/web/src/components/preview/RightPanelResizeHandle.tsx
+@@ -19,7 +19,7 @@ export function RightPanelResizeHandle({ handlers, className, label, ...separato
+       aria-orientation="vertical"
+       {...separatorProps}
+       className={cn(
+-        "group absolute inset-y-0 left-0 z-40 w-1 cursor-col-resize touch-none select-none any-pointer-coarse:w-2",
++        "group absolute inset-y-0 -left-1 z-50 w-2 cursor-col-resize touch-none select-none any-pointer-coarse:w-3",
+         className,
+       )}
+       {...handlers}
+diff --git a/apps/web/src/lib/t3proNotifications.ts b/apps/web/src/lib/t3proNotifications.ts
+new file mode 100644
+index 0000000000..fae3ca86db
+--- /dev/null
++++ b/apps/web/src/lib/t3proNotifications.ts
+@@ -0,0 +1,166 @@
++export type T3ProNotificationCategory =
++  | "aiCompleted"
++  | "aiInputNeeded"
++  | "aiApprovalNeeded"
++  | "aiError"
++  | "t3CodeUpdates"
++  | "t3ProUpdates"
++  | "hotReloadEvents"
++  | "terminalEvents"
++  | "debug";
++
++export interface T3ProNotificationPrefs {
++  enabled: boolean;
++  onlyWhenUnfocused: boolean;
++  sound: boolean;
++  focusOnClick: boolean;
++  aiCompleted: boolean;
++  aiInputNeeded: boolean;
++  aiApprovalNeeded: boolean;
++  aiError: boolean;
++  t3CodeUpdates: boolean;
++  t3ProUpdates: boolean;
++  hotReloadEvents: boolean;
++  terminalEvents: boolean;
++}
++
++const DEFAULT_NOTIFICATION_PREFS: T3ProNotificationPrefs = {
++  enabled: true,
++  onlyWhenUnfocused: true,
++  sound: true,
++  focusOnClick: true,
++  aiCompleted: true,
++  aiInputNeeded: true,
++  aiApprovalNeeded: true,
++  aiError: true,
++  t3CodeUpdates: true,
++  t3ProUpdates: true,
++  hotReloadEvents: true,
++  terminalEvents: true,
++};
++
++export function loadT3ProNotificationPrefs(): T3ProNotificationPrefs {
++  try {
++    const raw = window.localStorage.getItem("t3pro.prefs");
++    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
++    const parsed = JSON.parse(raw) as { notifications?: Partial<T3ProNotificationPrefs> };
++    return { ...DEFAULT_NOTIFICATION_PREFS, ...(parsed.notifications ?? {}) };
++  } catch {
++    return { ...DEFAULT_NOTIFICATION_PREFS };
++  }
++}
++
++export async function sendT3ProNotification(input: {
++  category: T3ProNotificationCategory;
++  title: string;
++  body: string;
++  threadId?: string;
++  environmentId?: string;
++  force?: boolean;
++}): Promise<boolean> {
++  const prefs = loadT3ProNotificationPrefs();
++  if (!input.force) {
++    if (!prefs.enabled) return false;
++    if (input.category !== "debug" && prefs[input.category] === false) return false;
++    if (prefs.onlyWhenUnfocused && typeof document !== "undefined" && document.hasFocus()) {
++      return false;
++    }
++  }
++
++  const bridge = (
++    window as unknown as {
++      desktopBridge?: {
++        showNativeNotification?: (payload: {
++          title: string;
++          body: string;
++          silent?: boolean;
++          threadId?: string;
++          environmentId?: string;
++          category?: string;
++        }) => Promise<void>;
++      };
++    }
++  ).desktopBridge;
++
++  try {
++    if (bridge?.showNativeNotification) {
++      await bridge.showNativeNotification({
++        title: input.title,
++        body: input.body,
++        silent: !prefs.sound,
++        ...(input.threadId ? { threadId: input.threadId } : {}),
++        ...(input.environmentId ? { environmentId: input.environmentId } : {}),
++        category: input.category,
++      });
++      return true;
++    }
++    if (typeof Notification !== "undefined") {
++      if (Notification.permission === "default") {
++        await Notification.requestPermission();
++      }
++      if (Notification.permission === "granted") {
++        const n = new Notification(input.title, { body: input.body, silent: !prefs.sound });
++        if (prefs.focusOnClick) {
++          n.onclick = () => {
++            window.focus();
++          };
++        }
++        return true;
++      }
++    }
++  } catch {
++    // Notification delivery is best-effort.
++  }
++  return false;
++}
++
++let updateWatcherInstalled = false;
++
++export function installT3ProDesktopUpdateNotifications(): void {
++  if (updateWatcherInstalled || typeof window === "undefined") return;
++  updateWatcherInstalled = true;
++  const bridge = (
++    window as unknown as {
++      desktopBridge?: {
++        onUpdateState?: (
++          listener: (state: { status?: string; availableVersion?: string | null; downloadedVersion?: string | null; message?: string | null }) => void,
++        ) => () => void;
++        onNativeNotificationClick?: (
++          listener: (payload: { threadId?: string; environmentId?: string; category?: string }) => void,
++        ) => () => void;
++      };
++    }
++  ).desktopBridge;
++  bridge?.onNativeNotificationClick?.((payload) => {
++    window.dispatchEvent(new CustomEvent("t3pro:notificationClick", { detail: payload }));
++  });
++  if (!bridge?.onUpdateState) return;
++  let lastNotifiedKey = "";
++  bridge.onUpdateState((state) => {
++    const status = state?.status;
++    if (status === "available" || status === "downloaded" || status === "error") {
++      const version = state.downloadedVersion ?? state.availableVersion ?? "";
++      const key = `${status}:${version}`;
++      if (key === lastNotifiedKey) return;
++      lastNotifiedKey = key;
++      const title =
++        status === "downloaded"
++          ? "T3 Code Update Ready"
++          : status === "available"
++            ? "T3 Code Update Available"
++            : "T3 Code Update Error";
++      const body =
++        status === "error"
++          ? (state.message ?? "Failed to check or download update.")
++          : version
++            ? `Version ${version} is ${status === "downloaded" ? "ready to install" : "available"}.`
++            : `An update is ${status}.`;
++      void sendT3ProNotification({
++        category: "t3CodeUpdates",
++        title,
++        body,
++        force: true,
++      });
++    }
++  });
++}
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index 4ddab939ab..08247f99e9 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -1,5 +1,5 @@
+-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
++import { type EnvironmentId, type ServerLifecycleWelcomePayload, type ThreadId } from "@t3tools/contracts";
++import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import {
+   Outlet,
+   Link,
+@@ -63,6 +63,8 @@ import { readProject } from "../state/entities";
+ import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
+ import { isChunkLoadError } from "../lib/chunkReloadGuard";
+ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
++import { installT3ProDesktopUpdateNotifications } from "../lib/t3proNotifications";
++import { buildThreadRouteParams } from "../threadRoutes";
+ 
+ export const Route = createRootRoute({
+   beforeLoad: async ({ location }) => {
+@@ -156,7 +158,24 @@ function RootRouteView() {
+ 
+ function RootRouteBranch() {
+   const pathname = useLocation({ select: (location) => location.pathname });
++  const navigate = useNavigate();
+   const { authGateState } = Route.useRouteContext();
++  useEffect(() => {
++    installT3ProDesktopUpdateNotifications();
++    const onNotifyClick = (evt: Event) => {
++      const detail = (evt as CustomEvent<{ threadId?: string; environmentId?: string }>).detail;
++      if (detail?.threadId && detail?.environmentId) {
++        void navigate({
++          to: "/$environmentId/$threadId",
++          params: buildThreadRouteParams(
++            scopeThreadRef(detail.environmentId as EnvironmentId, detail.threadId as ThreadId),
++          ),
++        });
++      }
++    };
++    window.addEventListener("t3pro:notificationClick", onNotifyClick);
++    return () => window.removeEventListener("t3pro:notificationClick", onNotifyClick);
++  }, [navigate]);
+   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
+   // A sync IPC read; the setting only changes across a relaunch.
+   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+diff --git a/apps/web/src/state/projects.ts b/apps/web/src/state/projects.ts
+index 816ac88b8d..b654d4febc 100644
+--- a/apps/web/src/state/projects.ts
++++ b/apps/web/src/state/projects.ts
+@@ -1,7 +1,13 @@
+ import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
+ import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
+-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
++import {
++  createEnvironmentRpcCommand,
++  createEnvironmentRpcQueryAtomFamily,
++  runAtomCommand,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
+ import { WS_METHODS } from "@t3tools/contracts";
++import { appAtomRegistry } from "../rpc/atomRegistry";
+ 
+ import { environmentCatalog } from "../connection/catalog";
+ import { connectionAtomRuntime } from "../connection/runtime";
+@@ -26,6 +32,42 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
+   idleTtlMs: 60_000,
+ });
+ 
++export const projectReadFileCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:read-file",
++  tag: WS_METHODS.projectsReadFile,
++});
++export const projectWriteFileCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:write-file",
++  tag: WS_METHODS.projectsWriteFile,
++});
++export const projectCreateDirectoryCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:create-directory",
++  tag: WS_METHODS.projectsCreateDirectory,
++});
++export const projectDeleteEntryCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:delete-entry",
++  tag: WS_METHODS.projectsDeleteEntry,
++});
++export const projectRenameEntryCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:rename-entry",
++  tag: WS_METHODS.projectsRenameEntry,
++});
++export const projectGetTreeMarkdownCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
++  label: "environment-data:projects:get-tree-markdown",
++  tag: WS_METHODS.projectsGetTreeMarkdown,
++});
++
++export async function runProjectRpc<A, E, I>(
++  command: Parameters<typeof runAtomCommand<A, E, I>>[1],
++  input: I,
++): Promise<A> {
++  const result = await runAtomCommand(appAtomRegistry, command, input);
++  if (result._tag === "Failure") {
++    throw squashAtomCommandFailure(result);
++  }
++  return result.value;
++}
++
+ export const defaultProjectFallbackReadyAtom = Atom.family((projectKey: string | null) =>
+   Atom.make((get) => {
+     const remembered = projectKey === null ? null : parseScopedProjectKey(projectKey);
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index adbb28bbf1..1041b9ec31 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1119,6 +1119,19 @@ export interface DesktopBridge {
+   restartAudioService?: () => Promise<boolean>;
+   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
+   onNotificationBadgeClear: (listener: () => void) => () => void;
++  showNativeNotification?: (payload: {
++    title: string;
++    body: string;
++    silent?: boolean;
++    threadId?: string;
++    environmentId?: string;
++    category?: string;
++  }) => Promise<void>;
++  onNativeNotificationClick?: (
++    listener: (payload: { threadId?: string; environmentId?: string; category?: string }) => void,
++  ) => () => void;
++  t3proInvoke?: (channel: string, payload?: unknown) => Promise<unknown>;
++  onT3ProEvent?: (listener: (event: { channel: string; payload?: unknown }) => void) => () => void;
+   onTrackpadScrollBegin: (listener: () => void) => () => void;
+   onTrackpadScrollEnd: (listener: () => void) => () => void;
+   /**
+diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
+index 0077ef7802..7e71560455 100644
+--- a/packages/contracts/src/project.ts
++++ b/packages/contracts/src/project.ts
+@@ -563,6 +563,54 @@ export const ProjectWriteFileResult = Schema.Struct({
+ });
+ export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+ 
++export const ProjectCreateDirectoryInput = Schema.Struct({
++  cwd: TrimmedNonEmptyString,
++  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
++});
++export type ProjectCreateDirectoryInput = typeof ProjectCreateDirectoryInput.Type;
++
++export const ProjectCreateDirectoryResult = Schema.Struct({
++  relativePath: Schema.NonEmptyString,
++});
++export type ProjectCreateDirectoryResult = typeof ProjectCreateDirectoryResult.Type;
++
++export const ProjectDeleteEntryInput = Schema.Struct({
++  cwd: TrimmedNonEmptyString,
++  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
++  recursive: Schema.optional(Schema.Boolean),
++});
++export type ProjectDeleteEntryInput = typeof ProjectDeleteEntryInput.Type;
++
++export const ProjectDeleteEntryResult = Schema.Struct({
++  success: Schema.Boolean,
++});
++export type ProjectDeleteEntryResult = typeof ProjectDeleteEntryResult.Type;
++
++export const ProjectRenameEntryInput = Schema.Struct({
++  cwd: TrimmedNonEmptyString,
++  oldRelativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
++  newRelativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
++});
++export type ProjectRenameEntryInput = typeof ProjectRenameEntryInput.Type;
++
++export const ProjectRenameEntryResult = Schema.Struct({
++  newRelativePath: Schema.NonEmptyString,
++});
++export type ProjectRenameEntryResult = typeof ProjectRenameEntryResult.Type;
++
++export const ProjectGetTreeMarkdownInput = Schema.Struct({
++  cwd: TrimmedNonEmptyString,
++  subPath: Schema.optional(TrimmedNonEmptyString),
++  maxDepth: Schema.optional(Schema.Number),
++  includeIgnored: Schema.optional(Schema.Boolean),
++});
++export type ProjectGetTreeMarkdownInput = typeof ProjectGetTreeMarkdownInput.Type;
++
++export const ProjectGetTreeMarkdownResult = Schema.Struct({
++  markdown: Schema.String,
++});
++export type ProjectGetTreeMarkdownResult = typeof ProjectGetTreeMarkdownResult.Type;
++
+ export const ProjectEnsureScratchResult = Schema.Struct({
+   projectId: ProjectId,
+ });
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index f99279b911..7da196b09f 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -311,6 +311,14 @@ import {
+   ProjectSearchEntriesError,
+   ProjectSearchEntriesInput,
+   ProjectSearchEntriesResult,
++  ProjectCreateDirectoryInput,
++  ProjectCreateDirectoryResult,
++  ProjectDeleteEntryInput,
++  ProjectDeleteEntryResult,
++  ProjectGetTreeMarkdownInput,
++  ProjectGetTreeMarkdownResult,
++  ProjectRenameEntryInput,
++  ProjectRenameEntryResult,
+   ProjectWriteFileError,
+   ProjectWriteFileInput,
+   ProjectWriteFileResult,
+@@ -497,6 +505,10 @@ export const WS_METHODS = {
+   projectsSearchContents: "projects.searchContents",
+   projectsSearchEntries: "projects.searchEntries",
+   projectsWriteFile: "projects.writeFile",
++  projectsCreateDirectory: "projects.createDirectory",
++  projectsDeleteEntry: "projects.deleteEntry",
++  projectsRenameEntry: "projects.renameEntry",
++  projectsGetTreeMarkdown: "projects.getTreeMarkdown",
+   projectsMutate: "projects.mutate",
+   projectsEnsureScratch: "projects.ensureScratch",
+   projectsCreateNew: "projects.createNew",
+@@ -1679,6 +1691,30 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
+   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+ });
+ 
++const WsProjectsCreateDirectoryRpc = Rpc.make(WS_METHODS.projectsCreateDirectory, {
++  payload: ProjectCreateDirectoryInput,
++  success: ProjectCreateDirectoryResult,
++  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
++});
++
++const WsProjectsDeleteEntryRpc = Rpc.make(WS_METHODS.projectsDeleteEntry, {
++  payload: ProjectDeleteEntryInput,
++  success: ProjectDeleteEntryResult,
++  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
++});
++
++const WsProjectsRenameEntryRpc = Rpc.make(WS_METHODS.projectsRenameEntry, {
++  payload: ProjectRenameEntryInput,
++  success: ProjectRenameEntryResult,
++  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
++});
++
++const WsProjectsGetTreeMarkdownRpc = Rpc.make(WS_METHODS.projectsGetTreeMarkdown, {
++  payload: ProjectGetTreeMarkdownInput,
++  success: ProjectGetTreeMarkdownResult,
++  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
++});
++
+ const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
+   payload: ProjectMutation,
+   success: Project,
+@@ -2659,6 +2695,10 @@ export const WsRpcGroup = RpcGroup.make(
+   WsProjectsCreateNewRpc,
+   WsProjectsCreateFromThreadRpc,
+   WsProjectsWriteFileRpc,
++  WsProjectsCreateDirectoryRpc,
++  WsProjectsDeleteEntryRpc,
++  WsProjectsRenameEntryRpc,
++  WsProjectsGetTreeMarkdownRpc,
+   WsProjectsMutateRpc,
+   WsShellOpenInEditorRpc,
+   WsFilesystemBrowseRpc,

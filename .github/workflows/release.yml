@@ -26,19 +26,51 @@ jobs:
           node-version: "22"
           cache: "pnpm"
 
-      - name: Install dependencies
+      - name: Install T3 Pro dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build T3 Pro
         run: pnpm run build
 
-      - name: Run tests
+      - name: Run T3 Pro tests
         run: pnpm test
+
+      - name: Prepare patched t3code dist
+        id: t3code_dist
+        env:
+          pnpm_config_manage_package_manager_versions: "false"
+        run: |
+          PATCH_HASH=$(sha256sum patches/t3code.patch patches/t3code-commit.txt | sha256sum | cut -c1-12)
+          DIST_ASSET="t3code-dist-${PATCH_HASH}.tar.gz"
+          echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
+          CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/${DIST_ASSET}"
+          if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
+            echo "Reusing cached ${DIST_ASSET}"
+          else
+            echo "Building patched t3code from patches/t3code.patch..."
+            COMMIT=$(cat patches/t3code-commit.txt)
+            git clone --filter=blob:none https://github.com/pingdotgg/t3code.git t3code-src
+            git -C t3code-src checkout "$COMMIT"
+            git -C t3code-src apply --whitespace=nowarn ../patches/t3code.patch
+            pnpm --dir t3code-src install --frozen-lockfile
+            pnpm --dir t3code-src --filter @t3tools/server build
+            pnpm --dir t3code-src --filter @t3tools/web build
+            pnpm --dir t3code-src/apps/desktop exec vp pack
+            mkdir -p t3code-dist-stage/t3code/apps/server/dist
+            mkdir -p t3code-dist-stage/t3code/apps/web/dist
+            mkdir -p t3code-dist-stage/t3code/apps/desktop/dist-electron
+            cp -r t3code-src/apps/server/dist/. t3code-dist-stage/t3code/apps/server/dist/
+            cp -r t3code-src/apps/web/dist/. t3code-dist-stage/t3code/apps/web/dist/
+            cp -r t3code-src/apps/desktop/dist-electron/. t3code-dist-stage/t3code/apps/desktop/dist-electron/
+            find t3code-dist-stage -name "*.map" -delete
+            tar -czf "$DIST_ASSET" -C t3code-dist-stage .
+          fi
 
       - name: Package release bundle
         run: |
           mkdir -p release-stage
           cp -r dist package.json settings.json sdk plugins release-stage/
+          tar -xzf "${{ steps.t3code_dist.outputs.dist_asset }}" -C release-stage/
           tar -czf t3pro-bundle.tar.gz -C release-stage .
           (cd release-stage && zip -r ../t3pro-bundle.zip .)
           node -e '
@@ -63,5 +95,6 @@ jobs:
             latest.json
             t3pro-bundle.tar.gz
             t3pro-bundle.zip
+            ${{ steps.t3code_dist.outputs.dist_asset }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
