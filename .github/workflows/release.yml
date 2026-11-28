@@ -41,6 +41,16 @@ jobs:
           cp -r dist package.json settings.json sdk plugins release-stage/
           tar -czf t3pro-bundle.tar.gz -C release-stage .
           (cd release-stage && zip -r ../t3pro-bundle.zip .)
+          node -e '
+            const pkg = require("./package.json");
+            const fs = require("fs");
+            fs.writeFileSync("latest.json", JSON.stringify({
+              version: pkg.version,
+              publishedAt: new Date().toISOString(),
+              bundleZipUrl: "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip",
+              bundleTarUrl: "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.tar.gz"
+            }, null, 2));
+          '
 
       - name: Publish rolling latest release
         uses: softprops/action-gh-release@v2
@@ -50,6 +60,7 @@ jobs:
           prerelease: false
           make_latest: true
           files: |
+            latest.json
             t3pro-bundle.tar.gz
             t3pro-bundle.zip
         env:

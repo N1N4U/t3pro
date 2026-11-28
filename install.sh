@@ -34,13 +34,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)
 SOURCE_DIR="$SCRIPT_DIR"
 
 if [ ! -f "$SOURCE_DIR/package.json" ]; then
-  REPO_URL="${T3PRO_REPO_URL:-https://github.com/N1N4U/t3-pro.git}"
+  REPO_URL="${T3PRO_REPO_URL:-https://github.com/N1N4U/t3pro.git}"
+  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.tar.gz"
   SOURCE_DIR="$HOME/.t3pro/source"
-  show_bar 15 "Downloading T3 Pro from GitHub..."
-  if [ -d "$SOURCE_DIR/.git" ]; then
-    git -C "$SOURCE_DIR" pull --ff-only >/dev/null
+  TAR_PATH="/tmp/t3pro-bundle.tar.gz"
+  show_bar 15 "Downloading T3 Pro release bundle..."
+  if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH" 2>/dev/null; then
+    rm -rf "$SOURCE_DIR"
+    mkdir -p "$SOURCE_DIR"
+    tar -xzf "$TAR_PATH" -C "$SOURCE_DIR"
+    rm -f "$TAR_PATH"
   else
-    git clone --depth 1 "$REPO_URL" "$SOURCE_DIR" >/dev/null
+    show_bar 15 "Cloning T3 Pro from GitHub..."
+    if [ -d "$SOURCE_DIR/.git" ]; then
+      git -C "$SOURCE_DIR" pull --ff-only >/dev/null
+    else
+      git clone --depth 1 "$REPO_URL" "$SOURCE_DIR" >/dev/null
+    fi
   fi
 fi
 
@@ -48,15 +58,19 @@ cd "$SOURCE_DIR"
 
 if [ ! -d "node_modules" ]; then
   show_bar 30 "Installing dependencies..."
-  if command -v pnpm >/dev/null 2>&1; then
+  if [ -d "src" ] && command -v pnpm >/dev/null 2>&1; then
     pnpm install --silent
-  else
+  elif [ -d "src" ]; then
     npm install --silent
+  else
+    npm install --omit=dev --silent
   fi
 fi
 
-show_bar 55 "Building T3 Pro..."
-npm run build --silent
+if [ -d "src" ]; then
+  show_bar 55 "Building T3 Pro..."
+  npm run build --silent
+fi
 
 echo ""
 node dist/index.js install "$@"
