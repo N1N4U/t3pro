@@ -7,7 +7,7 @@
 ---
 
 <p align="center">
-  An unofficial community enhancement and plugin ecosystem for T3 Code.
+  An unofficial community enhancement and plugin ecosystem for <a href="https://t3.codes">T3 Code</a>.
 </p>
 
 <p align="center">
@@ -51,7 +51,6 @@ Switch seamlessly between **Chat Mode** and **Code Mode** (`Ctrl+Shift+E` or the
 Receive native desktop notifications for AI reply completion (showing the active provider name), input/approval requests, errors, hot-reload events, and updates. Clicking any notification brings T3 Code to the front and opens the thread.
 
 ![Notifications Full Screen](./assets/screenshots/notifications-full.png)
-![Notification Toast](./assets/screenshots/notifications-toast.png)
 
 ### Shared-Host Plugin System & Browser
 Manage installed plugins, toggle hot-reloading plugins, configure theme-locked declarative Settings UIs, and discover **T3 Pro Plugins** or **Community Plugins** from **Settings → Pro → Plugins → Browse** — complete with an in-app `README.md` Markdown viewer.

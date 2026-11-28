@@ -464,7 +464,7 @@ try {
       fs.mkdirSync(destDir, { recursive: true });
       const files = Array.isArray(p.files) ? p.files : ["plugin.json", "README.md", "server.js", "ui.js"];
       for (const file of files) {
-        const res = await fetch(p.rawBaseUrl.replace(/\/$/, "") + "/" + file);
+        const res = await fetch(p.rawBaseUrl.replace(new RegExp("/$"), "") + "/" + file);
         if (res.ok) {
           fs.writeFileSync(path.join(destDir, file), await res.text(), "utf8");
         }
