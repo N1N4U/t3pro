@@ -7,12 +7,16 @@
 ---
 
 <p align="center">
-  Unofficial Code Mode, Native OS Notifications, and a Hot-Reload Plugin SDK for T3 Code.
+  An unofficial community enhancement and plugin ecosystem for T3 Code.
 </p>
 
-![T3 Pro Home](./assets/screenshots/home.png)
+<p align="center">
+  <img src="./assets/screenshots/home.png" alt="T3 Pro Home" width="860" />
+</p>
 
-T3 Pro extends your local **T3 Code** desktop application without maintaining a permanent fork of upstream T3 Code. It injects a native **Code Mode** workspace (`Threads | Chat | Code Editor | File Explorer` + integrated terminal), **Native OS Notifications** with click-to-open thread navigation, a **Shared-Host Plugin Runtime (`@t3pro/sdk`)**, and an in-app **Plugin Browser** directly into T3 Code's settings.
+<p align="center">
+  <strong>T3 Pro</strong> brings a complete multi-feature upgrade to your everyday T3 Code experience — combining a full Code Mode workspace, smart desktop notifications, and an extensible plugin browser so you can code, chat, and customize everything in one place.
+</p>
 
 > [!IMPORTANT]
 > **Unofficial Community Mod:** T3 Pro is an **unofficial, open-source** modification and plugin runtime for T3 Code. It is **not affiliated with, endorsed by, sponsored by, or maintained by T3 Tools, Inc.** All T3 Code trademarks, wordmarks, and brand assets belong to T3 Tools, Inc.
