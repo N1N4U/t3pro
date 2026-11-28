@@ -40,18 +40,43 @@ jobs:
         env:
           pnpm_config_manage_package_manager_versions: "false"
         run: |
-          PATCH_HASH=$(sha256sum patches/t3code.patch patches/t3code-commit.txt | sha256sum | cut -c1-12)
-          DIST_ASSET="t3code-dist-${PATCH_HASH}.tar.gz"
+          PINNED_COMMIT=$(cat patches/t3code-commit.txt)
+          LATEST_OK=$(node -e '
+            (async () => {
+              try {
+                const res = await fetch("https://api.github.com/repos/pingdotgg/t3code/commits?sha=main&per_page=10", { headers: { "User-Agent": "t3pro-ci" } });
+                const commits = await res.json();
+                for (const c of Array.isArray(commits) ? commits : []) {
+                  const cr = await fetch(`https://api.github.com/repos/pingdotgg/t3code/commits/${c.sha}/check-runs`, { headers: { "User-Agent": "t3pro-ci" } });
+                  const data = await cr.json();
+                  const runs = Array.isArray(data.check_runs) ? data.check_runs : [];
+                  if (runs.length > 0 && runs.every(r => r.conclusion === "success" || r.conclusion === "skipped" || r.conclusion === "neutral")) {
+                    process.stdout.write(c.sha);
+                    return;
+                  }
+                }
+              } catch {}
+            })();
+          ')
+          TARGET_COMMIT="${LATEST_OK:-$PINNED_COMMIT}"
+          PATCH_HASH=$(sha256sum patches/t3code.patch | cut -c1-10)
+          DIST_ASSET="t3code-dist-${TARGET_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
           echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
           CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/${DIST_ASSET}"
           if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
             echo "Reusing cached ${DIST_ASSET}"
           else
-            echo "Building patched t3code from patches/t3code.patch..."
-            COMMIT=$(cat patches/t3code-commit.txt)
+            echo "Building patched t3code at ${TARGET_COMMIT}..."
             git clone --filter=blob:none https://github.com/pingdotgg/t3code.git t3code-src
-            git -C t3code-src checkout "$COMMIT"
-            git -C t3code-src apply --whitespace=nowarn ../patches/t3code.patch
+            git -C t3code-src checkout "$TARGET_COMMIT"
+            if ! git -C t3code-src apply --3way --whitespace=nowarn ../patches/t3code.patch; then
+              echo "::warning::Patch conflicted on ${TARGET_COMMIT}, falling back to pinned ${PINNED_COMMIT}"
+              git -C t3code-src reset --hard "$PINNED_COMMIT"
+              git -C t3code-src clean -fd
+              git -C t3code-src apply --whitespace=nowarn ../patches/t3code.patch
+              DIST_ASSET="t3code-dist-${PINNED_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
+              echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
+            fi
             pnpm --dir t3code-src install --frozen-lockfile
             pnpm --dir t3code-src --filter @t3tools/server build
             pnpm --dir t3code-src --filter @t3tools/web build
