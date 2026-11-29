@@ -14,7 +14,9 @@ $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $SourceDir = if (Test-Path (Join-Path $ScriptDir "package.json")) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
 
 if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
-  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip"
+  $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
+  $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
+  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/$ReleaseTag/t3pro-bundle.zip"
   $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
@@ -29,9 +31,21 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
 
 Push-Location $SourceDir
 try {
-  if (-not (Test-Path "dist/index.js")) {
-    npm run build --silent
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  if ((Test-Path "src") -or (-not (Test-Path "dist/index.js"))) {
+    if (-not (Test-Path "node_modules")) {
+      if ((Test-Path "src") -and (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+        pnpm install --silent
+      } elseif (Test-Path "src") {
+        npm install --silent
+      } else {
+        npm install --omit=dev --silent
+      }
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    if ((Test-Path "src") -and (-not (Test-Path "dist/index.js"))) {
+      npm run build --silent
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
   }
 
   $hasMode = ($args -contains "--keep-config") -or ($args -contains "--purge")

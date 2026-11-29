@@ -59,16 +59,18 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
 
 Push-Location $SourceDir
 try {
-  if (-not (Test-Path "node_modules")) {
-    Show-StepBar 30 "Installing dependencies..."
-    if ((Test-Path "src") -and (Get-Command pnpm -ErrorAction SilentlyContinue)) {
-      pnpm install --silent
-    } elseif (Test-Path "src") {
-      npm install --silent
-    } else {
-      npm install --omit=dev --silent
+  if ((Test-Path "src") -or (-not (Test-Path "dist/index.js"))) {
+    if (-not (Test-Path "node_modules")) {
+      Show-StepBar 30 "Installing dependencies..."
+      if ((Test-Path "src") -and (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+        pnpm install --silent
+      } elseif (Test-Path "src") {
+        npm install --silent
+      } else {
+        npm install --omit=dev --silent
+      }
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }
 
   if (Test-Path "src") {
