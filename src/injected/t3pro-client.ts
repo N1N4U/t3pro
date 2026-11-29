@@ -1376,6 +1376,32 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     openAddPluginModal();
   });
 
+  panel.querySelector<HTMLButtonElement>('[data-t3pro-action="check-update"]')?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+    void invokeMain<{ version?: string; publishedAt?: string } | null>("t3pro:checkUpdates")
+      .then((data) => {
+        if (!data?.version) {
+          showSdkToast("Could not check for updates.");
+          return;
+        }
+        if (data.version !== "0.1.0") {
+          showSdkToast(`Update available: v${data.version}`);
+          void invokeMain("t3pro:openExternal", "https://github.com/N1N4U/t3pro/releases/tag/latest");
+        } else {
+          showSdkToast(`Up to date (v${data.version})`);
+        }
+      })
+      .catch((err) => {
+        showSdkToast(`Update check failed: ${String(err)}`);
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = "Check for Updates";
+      });
+  });
+
   panel.querySelector('[data-t3pro-action="bind-plugins-shortcut"]')?.addEventListener("click", () => {
     capturingGlobalShortcut = !capturingGlobalShortcut;
     capturingPluginKeybindId = null;
