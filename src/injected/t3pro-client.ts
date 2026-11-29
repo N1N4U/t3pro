@@ -1886,6 +1886,22 @@ function initT3ProClient(): void {
   (window as unknown as { t3pro: typeof api }).t3pro = api;
   pushClientLog("info", "client", "T3 Pro client runtime initialized");
 
+  if (typeof window !== "undefined") {
+    window.addEventListener("error", (ev) => {
+      const msg = ev.error instanceof Error ? ev.error.stack || ev.error.message : ev.message;
+      if (msg && msg.toLowerCase().includes("t3pro")) {
+        pushClientLog("error", "runtime", msg);
+        showSdkToast("T3 Pro error logged. Check Settings → Pro → Console Log.");
+      }
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      const msg = ev.reason instanceof Error ? ev.reason.stack || ev.reason.message : String(ev.reason);
+      if (msg && msg.toLowerCase().includes("t3pro")) {
+        pushClientLog("error", "runtime", msg);
+      }
+    });
+  }
+
   const bridge = getDesktopBridge();
   if (bridge && typeof bridge.onT3ProEvent === "function") {
     bridge.onT3ProEvent((ev: { channel?: string; payload?: any }) => {

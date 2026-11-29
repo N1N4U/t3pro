@@ -3319,7 +3319,7 @@ index 0000000000..fae3ca86db
 +  });
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 4ddab939ab..08247f99e9 100644
+index 4ddab939ab..24e3ec8416 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -1,5 +1,5 @@
@@ -3364,6 +3364,109 @@ index 4ddab939ab..08247f99e9 100644
    const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
    // A sync IPC read; the setting only changes across a relaunch.
    const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+@@ -257,12 +276,75 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
+   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
+   const pathname = useLocation({ select: (location) => location.pathname });
+   const report = errorReport(error, pathname);
++  const t3proActive =
++    typeof window !== "undefined" &&
++    Boolean((window as unknown as { t3pro?: unknown }).t3pro);
++  const [updating, setUpdating] = useState(false);
++
++  const openExternal = (url: string) => {
++    const bridge = (
++      window as unknown as {
++        desktopBridge?: { t3proInvoke?: (ch: string, p?: unknown) => Promise<unknown> };
++      }
++    ).desktopBridge;
++    if (bridge?.t3proInvoke) {
++      void bridge.t3proInvoke("t3pro:openExternal", url);
++      return;
++    }
++    window.open(url, "_blank", "noopener,noreferrer");
++  };
++
++  const handleReport = () => {
++    const title = encodeURIComponent(`[Bug]: ${message.slice(0, 100)}`);
++    const body = encodeURIComponent(
++      `### Error Report\n\n\`\`\`\n${report.slice(0, 4000)}\n\`\`\`\n`,
++    );
++    openExternal(`https://github.com/N1N4U/t3pro/issues/new?title=${title}&body=${body}`);
++  };
++
++  const handleUpdate = async () => {
++    setUpdating(true);
++    try {
++      const bridge = (
++        window as unknown as {
++          desktopBridge?: { t3proInvoke?: (ch: string, p?: unknown) => Promise<unknown> };
++        }
++      ).desktopBridge;
++      if (bridge?.t3proInvoke) {
++        const res = (await bridge.t3proInvoke("t3pro:checkUpdates")) as {
++          version?: string;
++        } | null;
++        if (res?.version) {
++          openExternal("https://github.com/N1N4U/t3pro/releases/tag/latest");
++          return;
++        }
++      }
++      openExternal("https://github.com/N1N4U/t3pro/releases/tag/latest");
++    } finally {
++      setUpdating(false);
++    }
++  };
+ 
+   return (
+     <StandalonePage>
+-      <StandalonePageHeader title={gt("Something went wrong.")} description={message} />
++      <StandalonePageHeader
++        title={t3proActive ? gt("T3 Pro Error") : gt("Something went wrong.")}
++        description={message}
++      />
++
++      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
++        <div className="flex items-center justify-between px-3 py-1.5">
++          <p className="text-xs font-medium text-muted-foreground">
++            <T>Error report</T>
++          </p>
++          <CopyErrorButton report={report} />
++        </div>
++        <pre className="max-h-72 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2.5 text-xs whitespace-pre-wrap text-foreground/85">
++          {report}
++        </pre>
++      </div>
+ 
+-      <div className="mt-5 flex flex-wrap gap-2">
++      <div className="mt-4 flex flex-wrap gap-2">
+         <Button
+           size="sm"
+           onClick={() =>
+@@ -271,19 +353,12 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
+         >
+           <T>Try again</T>
+         </Button>
+-        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+-          <T>Reload app</T>
++        <Button size="sm" variant="outline" onClick={handleReport}>
++          <T>Report</T>
++        </Button>
++        <Button size="sm" variant="outline" disabled={updating} onClick={() => void handleUpdate()}>
++          {updating ? <T>Checking...</T> : <T>Update</T>}
+         </Button>
+-        <CopyErrorButton report={report} />
+-      </div>
+-
+-      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+-        <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+-          <T>Error report</T>
+-        </p>
+-        <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
+-          {report}
+-        </pre>
+       </div>
+     </StandalonePage>
+   );
 diff --git a/apps/web/src/state/projects.ts b/apps/web/src/state/projects.ts
 index 816ac88b8d..b654d4febc 100644
 --- a/apps/web/src/state/projects.ts
