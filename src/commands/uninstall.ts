@@ -1,5 +1,5 @@
 import { createLogger } from "../core/logger.js";
-import { printInfo, printSuccess, renderProgress } from "../core/terminalUi.js";
+import { printDetail, printSuccess, renderProgress } from "../core/terminalUi.js";
 import { uninstallPatch } from "../patcher/asarPatcher.js";
 import { locateT3Code } from "../patcher/locator.js";
 
@@ -17,8 +17,11 @@ export async function runUninstallCommand(args: string[]): Promise<void> {
   await uninstallPatch(installation, { keepConfig });
   renderProgress(100, "Uninstall complete");
 
-  printSuccess(`Restored original T3 Code at ${installation.rootDir}`);
-  printInfo(keepConfig ? "Saved config & plugins kept in ~/.t3pro/." : "Removed ~/.t3pro/ config & plugins.");
+  process.stdout.write("\n");
+  printSuccess("Restored original T3 Code");
+  printDetail("Target:", installation.rootDir);
+  printDetail("Config:", keepConfig ? "Kept in ~/.t3pro/" : "Purged ~/.t3pro/");
+  process.stdout.write("\n");
 
   if (DEBUG) {
     log.debug("Uninstall command finished", { keepConfig });

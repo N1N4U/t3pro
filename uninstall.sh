@@ -9,9 +9,12 @@ BOLD='\033[1m'
 RESET='\033[0m'
 
 echo ""
-echo -e "  ${GRAY}============================================================${RESET}"
-echo -e "   ${YELLOW}${BOLD}T3 Pro Uninstaller${RESET}"
-echo -e "  ${GRAY}============================================================${RESET}"
+echo -e "  ${BOLD}T3 Pro Uninstaller${RESET}"
+echo -e "  ${GRAY}Unofficial Mod for T3 Code${RESET}"
+echo ""
+echo -e "  ${YELLOW}${BOLD}[IMPORTANT] Disclaimer${RESET}"
+echo -e "  ${YELLOW}Not affiliated with or endorsed by T3 Tools, Inc.${RESET}"
+echo -e "  ${GRAY}------------------------------------------------------------${RESET}"
 echo ""
 
 if ! command -v node >/dev/null 2>&1; then

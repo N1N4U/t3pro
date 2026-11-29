@@ -14,8 +14,7 @@ export function renderProgress(percent: number, label: string): void {
   const bar = `${BRIGHT_GREEN}${"█".repeat(filled)}${DIM}${"░".repeat(width - filled)}${RESET}`;
   const pct = `${BOLD}${GREEN}${String(clamped).padStart(3, " ")}%${RESET}`;
   if (process.stdout.isTTY) {
-    const padded = label.padEnd(42, " ");
-    process.stdout.write(`\r  [${bar}] ${pct}  ${padded}`);
+    process.stdout.write(`\r\x1b[2K  [${bar}] ${pct}  ${label}`);
     if (clamped >= 100) {
       process.stdout.write("\n");
     }
@@ -30,6 +29,10 @@ export function printSuccess(message: string): void {
 
 export function printInfo(message: string): void {
   process.stdout.write(`${CYAN}ℹ${RESET} ${message}\n`);
+}
+
+export function printDetail(label: string, value: string): void {
+  process.stdout.write(`  ${DIM}${label.padEnd(14, " ")}${RESET}${value}\n`);
 }
 
 export function printWarn(message: string): void {

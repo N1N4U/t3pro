@@ -19,10 +19,13 @@ show_bar() {
 }
 
 echo ""
-echo -e "  ${GRAY}============================================================${RESET}"
-echo -e "   ${GREEN}${BOLD}T3 Pro Installer / Updater (Unofficial Mod for T3 Code)${RESET}"
-echo -e "   ${GRAY}Not affiliated with or endorsed by T3 Tools, Inc.${RESET}"
-echo -e "  ${GRAY}============================================================${RESET}"
+echo -e "  ${BOLD}T3 Pro Installer${RESET}"
+echo -e "  ${GRAY}Unofficial Mod for T3 Code${RESET}"
+echo ""
+echo -e "  ${YELLOW}${BOLD}[IMPORTANT] Disclaimer${RESET}"
+echo -e "  ${YELLOW}Not affiliated with or endorsed by T3 Tools, Inc.${RESET}"
+echo -e "  ${GRAY}All T3 Code trademarks and brand assets belong to T3 Tools, Inc.${RESET}"
+echo -e "  ${GRAY}------------------------------------------------------------${RESET}"
 echo ""
 
 if ! command -v node >/dev/null 2>&1; then
@@ -76,10 +79,5 @@ echo ""
 node dist/index.js install "$@"
 
 if [ "$(uname -s)" = "Darwin" ] && [ -d "/Applications/T3 Code (Beta).app" ]; then
-  echo -e "  ${GREEN}Launching T3 Code...${RESET}"
   open -a "T3 Code (Beta)" >/dev/null 2>&1 || true
-else
-  echo -e "  ${GREEN}Restart T3 Code once for the core patch to take effect.${RESET}"
 fi
-echo -e "  ${GRAY}(Plugins hot-reload after this without restarting T3 Code.)${RESET}"
-echo ""

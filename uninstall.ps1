@@ -1,9 +1,12 @@
 $ErrorActionPreference = "Stop"
 
 Write-Host ""
-Write-Host "  ============================================================" -ForegroundColor DarkGray
-Write-Host "   T3 Pro Uninstaller" -ForegroundColor Yellow
-Write-Host "  ============================================================" -ForegroundColor DarkGray
+Write-Host "  T3 Pro Uninstaller" -ForegroundColor White
+Write-Host "  Unofficial Mod for T3 Code" -ForegroundColor DarkGray
+Write-Host ""
+Write-Host "  [IMPORTANT] Disclaimer" -ForegroundColor Yellow
+Write-Host "  Not affiliated with or endorsed by T3 Tools, Inc." -ForegroundColor DarkYellow
+Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host ""
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
@@ -36,6 +39,7 @@ try {
     Write-Host "  Choose uninstall mode:" -ForegroundColor White
     Write-Host "    1) Keep saved config & plugins (~/.t3pro/)" -ForegroundColor Green
     Write-Host "    2) Clean wipe (remove T3 Pro + all saved config & plugins)" -ForegroundColor Yellow
+    Write-Host ""
     $choice = Read-Host "  Enter 1 or 2 [1]"
     if ($choice -eq "2") {
       $extraArgs += "--purge"
@@ -60,14 +64,9 @@ try {
     exit $LASTEXITCODE
   }
 
-  Write-Host ""
   if ($t3ExePath -and (Test-Path $t3ExePath)) {
-    Write-Host "  Uninstall complete. Relaunching T3 Code..." -ForegroundColor Green
     Start-Process -FilePath $t3ExePath -RedirectStandardOutput "$env:TEMP\t3pro-launch.out" -RedirectStandardError "$env:TEMP\t3pro-launch.err"
-  } else {
-    Write-Host "  Uninstall complete. Restart T3 Code if it is currently running." -ForegroundColor Green
   }
-  Write-Host ""
 } finally {
   Pop-Location
 }

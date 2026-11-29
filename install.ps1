@@ -5,17 +5,20 @@ function Show-StepBar([int]$Percent, [string]$Label) {
   $filled = [math]::Round(($Percent / 100) * $width)
   $empty = $width - $filled
   $bar = ([string]::new([char]0x2588, $filled)) + ([string]::new([char]0x2591, $empty))
-  $padded = $Label.PadRight(42)
+  $padded = $Label.PadRight(58)
   Write-Host -NoNewline ("`r  [")
   Write-Host -NoNewline $bar -ForegroundColor Green
   Write-Host -NoNewline ("] {0,3}%  {1}" -f $Percent, $padded)
 }
 
 Write-Host ""
-Write-Host "  ============================================================" -ForegroundColor DarkGray
-Write-Host "   T3 Pro Installer / Updater (Unofficial Mod for T3 Code)" -ForegroundColor Green
-Write-Host "   Not affiliated with or endorsed by T3 Tools, Inc." -ForegroundColor DarkGray
-Write-Host "  ============================================================" -ForegroundColor DarkGray
+Write-Host "  T3 Pro Installer" -ForegroundColor White
+Write-Host "  Unofficial Mod for T3 Code" -ForegroundColor DarkGray
+Write-Host ""
+Write-Host "  [IMPORTANT] Disclaimer" -ForegroundColor Yellow
+Write-Host "  Not affiliated with or endorsed by T3 Tools, Inc." -ForegroundColor DarkYellow
+Write-Host "  All T3 Code trademarks and brand assets belong to T3 Tools, Inc." -ForegroundColor DarkGray
+Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host ""
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -31,7 +34,6 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
   $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip"
   $SourceDir = Join-Path $HOME ".t3pro\source"
   $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
-  $DownloadedBundle = $false
   Show-StepBar 15 "Downloading T3 Pro release bundle..."
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
@@ -39,7 +41,6 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
     New-Item -ItemType Directory -Path $SourceDir -Force | Out-Null
     Expand-Archive -Path $ZipPath -DestinationPath $SourceDir -Force
     Remove-Item $ZipPath -Force -ErrorAction SilentlyContinue
-    $DownloadedBundle = $true
   } catch {
     Show-StepBar 15 "Cloning T3 Pro from GitHub..."
     if (Test-Path (Join-Path $SourceDir ".git")) {
@@ -92,13 +93,8 @@ try {
   }
 
   if ($t3ExePath -and (Test-Path $t3ExePath)) {
-    Write-Host "  Launching T3 Code..." -ForegroundColor Green
     Start-Process -FilePath $t3ExePath -RedirectStandardOutput "$env:TEMP\t3pro-launch.out" -RedirectStandardError "$env:TEMP\t3pro-launch.err"
-  } else {
-    Write-Host "  Restart T3 Code once for the core patch to take effect." -ForegroundColor Green
   }
-  Write-Host "  (Plugins hot-reload after this without restarting T3 Code.)" -ForegroundColor DarkGray
-  Write-Host ""
 } finally {
   Pop-Location
 }

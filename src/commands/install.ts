@@ -1,5 +1,5 @@
 import { createLogger } from "../core/logger.js";
-import { printInfo, printSuccess, renderProgress } from "../core/terminalUi.js";
+import { printDetail, printSuccess, renderProgress } from "../core/terminalUi.js";
 import { getPatchStatus, installPatch } from "../patcher/asarPatcher.js";
 import { locateT3Code } from "../patcher/locator.js";
 
@@ -22,8 +22,14 @@ export async function runInstallCommand(args: string[]): Promise<void> {
     renderProgress(pct, label);
   });
 
-  printSuccess(`T3 Pro v${marker.t3proVersion} patched into ${installation.rootDir}`);
-  printInfo("Verification: open T3 Code -> Settings -> look for the 'Pro' category below Connections.");
+  process.stdout.write("\n");
+  printSuccess(`T3 Pro v${marker.t3proVersion} installed successfully`);
+  printDetail("Target:", installation.rootDir);
+  printDetail("Mode:", installation.kind);
+  printDetail("Components:", installation.serverAsarPath ? "app.asar, server.asar" : "app.asar");
+  printDetail("Backup:", marker.backupDir);
+  process.stdout.write("\n");
+
   log.info("T3 Pro installed", {
     target: installation.rootDir,
     kind: installation.kind,
