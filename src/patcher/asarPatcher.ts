@@ -744,6 +744,60 @@ export async function installPatch(
   }
 }
 
+async function tryDownloadOfficialAsars(
+  appAsarPath: string,
+  serverAsarPath?: string,
+): Promise<boolean> {
+  try {
+    const tmpStage = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-ver-"));
+    let version = "";
+    try {
+      extractAll(appAsarPath, tmpStage);
+      const pkgPath = path.join(tmpStage, "package.json");
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+        version = pkg.version ?? "";
+      }
+    } finally {
+      fs.rmSync(tmpStage, { recursive: true, force: true });
+    }
+    if (!version) return false;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `https://api.github.com/repos/pingdotgg/t3code/releases/tags/v${version}`,
+      { headers: { "User-Agent": "t3pro-uninstaller" }, signal: controller.signal },
+    );
+    clearTimeout(timer);
+    if (!res.ok) return false;
+
+    const release = (await res.json()) as {
+      assets?: Array<{ name: string; browser_download_url: string }>;
+    };
+    const appAsset = release.assets?.find((a) => a.name === "app.asar");
+    if (!appAsset) return false;
+
+    const appRes = await fetch(appAsset.browser_download_url);
+    if (!appRes.ok) return false;
+    fs.writeFileSync(appAsarPath, Buffer.from(await appRes.arrayBuffer()));
+
+    if (serverAsarPath) {
+      const serverAsset = release.assets?.find((a) => a.name === "server.asar");
+      if (serverAsset) {
+        const srvRes = await fetch(serverAsset.browser_download_url);
+        if (srvRes.ok) {
+          fs.writeFileSync(serverAsarPath, Buffer.from(await srvRes.arrayBuffer()));
+        }
+      }
+    }
+    log.info("Restored official T3 Code ASARs from GitHub release", { version });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function uninstallPatch(
   installation: T3CodeInstallation,
   options: { keepConfig: boolean },
@@ -754,19 +808,25 @@ export async function uninstallPatch(
   const indexBackupPath = path.join(backupDir, "index.html.bak");
 
   if (installation.kind === "desktop-asar" && installation.appAsarPath) {
-    if (!fs.existsSync(appBackupPath)) {
-      throw new NotFoundError("No app.asar backup found to restore", "UNINSTALL_001");
-    }
-    fs.copyFileSync(appBackupPath, installation.appAsarPath);
-    const backupUnpackedDir = `${appBackupPath}.unpacked`;
-    if (fs.existsSync(backupUnpackedDir)) {
-      fs.cpSync(backupUnpackedDir, `${installation.appAsarPath}.unpacked`, { recursive: true });
-    }
-    if (installation.serverAsarPath && fs.existsSync(serverBackupPath)) {
-      fs.copyFileSync(serverBackupPath, installation.serverAsarPath);
-      const backupServerUnpacked = `${serverBackupPath}.unpacked`;
-      if (fs.existsSync(backupServerUnpacked)) {
-        fs.cpSync(backupServerUnpacked, `${installation.serverAsarPath}.unpacked`, { recursive: true });
+    const restoredFromGithub = await tryDownloadOfficialAsars(
+      installation.appAsarPath,
+      installation.serverAsarPath,
+    );
+    if (!restoredFromGithub) {
+      if (!fs.existsSync(appBackupPath)) {
+        throw new NotFoundError("No app.asar backup found to restore", "UNINSTALL_001");
+      }
+      fs.copyFileSync(appBackupPath, installation.appAsarPath);
+      const backupUnpackedDir = `${appBackupPath}.unpacked`;
+      if (fs.existsSync(backupUnpackedDir)) {
+        fs.cpSync(backupUnpackedDir, `${installation.appAsarPath}.unpacked`, { recursive: true });
+      }
+      if (installation.serverAsarPath && fs.existsSync(serverBackupPath)) {
+        fs.copyFileSync(serverBackupPath, installation.serverAsarPath);
+        const backupServerUnpacked = `${serverBackupPath}.unpacked`;
+        if (fs.existsSync(backupServerUnpacked)) {
+          fs.cpSync(backupServerUnpacked, `${installation.serverAsarPath}.unpacked`, { recursive: true });
+        }
       }
     }
   } else if (installation.kind === "web-dist" && installation.webIndexPath) {

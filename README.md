@@ -76,6 +76,22 @@ Automatically backs up your original `app.asar` and `server.asar` before patchin
 
 ---
 
+## Uninstall
+
+<sub>Close T3 Code first.</sub>
+
+### Windows (PowerShell)
+```powershell
+irm https://raw.githubusercontent.com/N1N4U/t3pro/main/uninstall.ps1 | iex
+```
+
+### macOS / Linux (Bash)
+```bash
+curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/main/uninstall.sh | bash
+```
+
+---
+
 ## License
 
 MIT — see [LICENSE](./LICENSE).

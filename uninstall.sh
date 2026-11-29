@@ -26,8 +26,16 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
 fi
 
 if [ ! -f "$SOURCE_DIR/package.json" ]; then
-  echo -e "  ${RED}✖ Could not locate T3 Pro source directory.${RESET}" >&2
-  exit 1
+  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.tar.gz"
+  TAR_PATH="/tmp/t3pro-bundle.tar.gz"
+  if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH" 2>/dev/null; then
+    mkdir -p "$SOURCE_DIR"
+    tar -xzf "$TAR_PATH" -C "$SOURCE_DIR"
+    rm -f "$TAR_PATH"
+  else
+    echo -e "  ${RED}✖ Could not locate or download T3 Pro uninstaller.${RESET}" >&2
+    exit 1
+  fi
 fi
 
 cd "$SOURCE_DIR"
