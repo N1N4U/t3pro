@@ -664,24 +664,6 @@ export async function installPatch(
         extractAll(appBackupPath, stageDir);
 
         onProgress?.(65, "Injecting T3 Pro runtime & IDE Mode");
-        const projectRoot = config.get<string>("paths.projectRoot");
-        const builtDesktopDist = path.join(
-          projectRoot,
-          "t3code",
-          "apps",
-          "desktop",
-          "dist-electron",
-        );
-        if (fs.existsSync(builtDesktopDist)) {
-          fs.cpSync(builtDesktopDist, path.join(stageDir, "dist-electron"), {
-            recursive: true,
-            filter: (src) => !src.endsWith(".map"),
-          });
-        }
-
-        const runtimeDir = path.join(stageDir, "t3pro-runtime");
-        copyInjectedAssets(runtimeDir);
-
         const pkgJsonPath = path.join(stageDir, "package.json");
         let mainDir = path.join(stageDir, "dist-electron");
         let mainFile: string | null = null;
@@ -695,7 +677,31 @@ export async function installPatch(
           }
         }
 
+        const projectRoot = config.get<string>("paths.projectRoot");
+        const builtDesktopDist = path.join(
+          projectRoot,
+          "t3code",
+          "apps",
+          "desktop",
+          "dist-electron",
+        );
+        if (fs.existsSync(builtDesktopDist)) {
+          fs.cpSync(builtDesktopDist, mainDir, {
+            recursive: true,
+            filter: (src) => !src.endsWith(".map"),
+          });
+          const rootDesktopDist = path.join(stageDir, "dist-electron");
+          if (path.resolve(rootDesktopDist) !== path.resolve(mainDir) && fs.existsSync(rootDesktopDist)) {
+            fs.cpSync(builtDesktopDist, rootDesktopDist, {
+              recursive: true,
+              filter: (src) => !src.endsWith(".map"),
+            });
+          }
+        }
+
         fs.mkdirSync(mainDir, { recursive: true });
+        const runtimeDir = path.join(stageDir, "t3pro-runtime");
+        copyInjectedAssets(runtimeDir);
         const relRuntimeFromMain = path.relative(mainDir, runtimeDir);
         fs.writeFileSync(
           path.join(mainDir, "t3pro-bootstrap.cjs"),
