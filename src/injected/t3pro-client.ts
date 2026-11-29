@@ -1903,6 +1903,26 @@ function initT3ProClient(): void {
   }
   void syncPluginsFromHost();
 
+  const checkT3ProUpdates = async () => {
+    try {
+      const res = await fetch(
+        "https://github.com/N1N4U/t3pro/releases/download/latest/latest.json",
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { version?: string };
+      if (data.version && data.version !== api.version) {
+        window.dispatchEvent(
+          new CustomEvent("t3pro:updateAvailable", {
+            detail: { version: data.version },
+          }),
+        );
+      }
+    } catch {}
+  };
+  void checkT3ProUpdates();
+  setInterval(() => void checkT3ProUpdates(), 60_000);
+
   if (typeof window !== "undefined") {
     window.addEventListener("t3pro:hotReload", (event) => {
       const detail = (event as CustomEvent<{ ok?: boolean; name?: string; error?: string }>).detail;
