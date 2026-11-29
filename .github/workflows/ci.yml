@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+  push:
+    branches:
+      - main
+      - dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Shell script syntax check
+        if: runner.os != 'Windows'
+        run: bash -n install.sh && bash -n uninstall.sh
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Validate plugin manifests
+        run: pnpm run validate:plugins
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Standalone bundle smoke check
+        shell: bash
+        run: |
+          node -e '
+            import("node:fs").then(async (fs) => {
+              const os = await import("node:os");
+              const path = await import("node:path");
+              const { execFileSync } = await import("node:child_process");
+              const { createPackageWithOptions } = await import("@electron/asar");
+
+              const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-ci-smoke-"));
+              try {
+                const bundleDir = path.join(tmp, "bundle");
+                const homeDir = path.join(tmp, "home");
+                const appDir = path.join(tmp, "app");
+                const srcAsar = path.join(tmp, "srcAsar");
+                fs.mkdirSync(bundleDir, { recursive: true });
+                for (const item of ["dist", "package.json", "settings.json", "plugins", "sdk"]) {
+                  fs.cpSync(item, path.join(bundleDir, item), { recursive: true });
+                }
+                fs.mkdirSync(path.join(appDir, "resources"), { recursive: true });
+                fs.mkdirSync(path.join(srcAsar, "apps", "desktop", "dist-electron"), { recursive: true });
+                fs.mkdirSync(path.join(srcAsar, "node_modules", "node-pty", "build", "Release"), { recursive: true });
+                fs.writeFileSync(path.join(srcAsar, "package.json"), JSON.stringify({ name: "t3code", main: "apps/desktop/dist-electron/boot.cjs" }));
+                fs.writeFileSync(path.join(srcAsar, "apps", "desktop", "dist-electron", "boot.cjs"), "// boot\n");
+                fs.writeFileSync(path.join(srcAsar, "node_modules", "node-pty", "build", "Release", "spawn-helper"), "HELPER");
+                await createPackageWithOptions(srcAsar, path.join(appDir, "resources", "app.asar"), { unpack: "spawn-helper" });
+
+                const env = { ...process.env, T3PRO_HOME: homeDir };
+                execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "plugins"], { cwd: bundleDir, env, stdio: "inherit" });
+                execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "install", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
+                execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "status", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
+                execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "uninstall", "--purge", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
+              } finally {
+                fs.rmSync(tmp, { recursive: true, force: true });
+              }
+            });
+          '

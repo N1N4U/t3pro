@@ -1,0 +1,45 @@
+name: Check Upstream Patch Drift
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-patch-check
+  cancel-in-progress: true
+
+jobs:
+  check-patch:
+    name: Check t3code.patch compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check patch against pinned commit and upstream HEAD
+        run: |
+          PINNED=$(tr -d '[:space:]' < patches/t3code-commit.txt)
+          git clone --filter=blob:none https://github.com/pingdotgg/t3code.git t3code-src
+
+          echo "### Upstream Patch Compatibility Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Pinned commit: \`${PINNED}\`" >> "$GITHUB_STEP_SUMMARY"
+
+          git -C t3code-src checkout "$PINNED"
+          git -C t3code-src apply --check ../patches/t3code.patch
+          echo "- Pinned commit apply check: **PASS**" >> "$GITHUB_STEP_SUMMARY"
+
+          git -C t3code-src checkout main
+          UPSTREAM_HEAD=$(git -C t3code-src rev-parse HEAD)
+          BEHIND_COUNT=$(git -C t3code-src rev-list --count "${PINNED}..${UPSTREAM_HEAD}")
+          echo "- Upstream \`main\` HEAD: \`${UPSTREAM_HEAD}\` (${BEHIND_COUNT} commits ahead)" >> "$GITHUB_STEP_SUMMARY"
+
+          if git -C t3code-src apply --check ../patches/t3code.patch; then
+            echo "- Upstream \`main\` HEAD apply check: **CLEAN**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Upstream \`main\` HEAD apply check: **CONFLICTS DETECTED** (review needed before bumping \`patches/t3code-commit.txt\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
