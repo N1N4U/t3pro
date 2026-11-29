@@ -359,12 +359,40 @@ export class PluginManager {
       if (!pluginId || pluginId.startsWith("_tmp_")) return;
       if (DEBUG) log.debug("Detected plugin file change", { pluginId, filename });
       const existing = this.plugins.get(pluginId);
+      this.scan();
       if (existing?.enabled) {
-        void this.loadPlugin(pluginId).catch((err) => {
-          log.warn("Hot reload failed", { pluginId, error: String(err) });
-        });
+        void this.loadPlugin(pluginId)
+          .then(() => {
+            this.events.emit("t3pro.plugins_changed", this.getRendererBundles());
+          })
+          .catch((err) => {
+            log.warn("Hot reload failed", { pluginId, error: String(err) });
+          });
+      } else {
+        this.events.emit("t3pro.plugins_changed", this.getRendererBundles());
       }
     });
+  }
+
+  public async deletePlugin(pluginId: string): Promise<void> {
+    const record = this.plugins.get(pluginId);
+    if (record?.active) {
+      await this.unloadPlugin(pluginId);
+    }
+    const pluginsRoot = path.resolve(this.getPluginsDir());
+    const targetDir = path.resolve(record ? record.dir : path.join(pluginsRoot, pluginId));
+    const rel = path.relative(pluginsRoot, targetDir);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(targetDir)) {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+    this.plugins.delete(pluginId);
+
+    const enabledMap = config.get<Record<string, boolean>>("plugins.enabled", {});
+    if (Object.prototype.hasOwnProperty.call(enabledMap, pluginId)) {
+      config.updateUserSettings({ plugins: { enabled: { [pluginId]: undefined } } });
+    }
+    this.scan();
+    this.events.emit("t3pro.plugins_changed", this.getRendererBundles());
   }
 
   public stopHotReloadWatcher(): void {

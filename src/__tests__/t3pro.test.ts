@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPackage, createPackageWithOptions, listPackage, uncache } from "@electron/asar";
 import { afterEach, describe, expect, it } from "vitest";
 import { config } from "../core/config.js";
 import {
@@ -12,8 +11,11 @@ import {
   getTreeMarkdown,
   renameEntry,
 } from "../ide/filesystemService.js";
+import { patchCspHeaders } from "../main/csp.js";
+import { applyEsmPatches } from "../main/esmPatcher.js";
 import { getPatchStatus, installPatch, uninstallPatch } from "../patcher/asarPatcher.js";
 import { inspectInstallationPath, locateT3Code } from "../patcher/locator.js";
+import { isT3ProStubAsar, readAsarHeader, writeStubAsar } from "../patcher/stubAsar.js";
 import { validatePluginManifest } from "../plugins/manifestSchema.js";
 import { PluginManager } from "../plugins/pluginManager.js";
 
@@ -22,14 +24,37 @@ const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
 
 const tempDirs: string[] = [];
 
-function hasAsarEntry(entries: readonly string[], suffix: string): boolean {
-  return entries.some((entry) => entry.replace(/\\/g, "/").endsWith(suffix));
-}
-
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+function writeFakeUpstreamAsar(outPath: string, files: Record<string, string>): void {
+  const entries: Record<string, { size: number; offset: string }> = {};
+  const chunks: Buffer[] = [];
+  let offset = 0;
+
+  for (const [name, content] of Object.entries(files)) {
+    const buf = Buffer.from(content, "utf8");
+    entries[name] = { size: buf.length, offset: String(offset) };
+    chunks.push(buf);
+    offset += buf.length;
+  }
+
+  const jsonBuf = Buffer.from(JSON.stringify({ files: entries }), "utf8");
+  const alignedSize = (jsonBuf.length + 3) & ~3;
+  const preamble = Buffer.alloc(16);
+  preamble.writeUInt32LE(4, 0);
+  preamble.writeUInt32LE(alignedSize + 8, 4);
+  preamble.writeUInt32LE(alignedSize + 4, 8);
+  preamble.writeUInt32LE(jsonBuf.length, 12);
+
+  const paddedHeader = Buffer.alloc(alignedSize);
+  jsonBuf.copy(paddedHeader);
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, Buffer.concat([preamble, paddedHeader, ...chunks]));
 }
 
 afterEach(() => {
@@ -45,7 +70,11 @@ describe("IDE Mode filesystemService", () => {
   it("creates, renames, generates markdown tree, and deletes safely", () => {
     const ws = makeTempDir("t3pro-ws-");
     createDirectory({ cwd: ws, relativePath: "src/components" });
-    createFile({ cwd: ws, relativePath: "src/components/Button.tsx", contents: "export const Button = () => null;" });
+    createFile({
+      cwd: ws,
+      relativePath: "src/components/Button.tsx",
+      contents: "export const Button = () => null;",
+    });
     renameEntry({
       cwd: ws,
       oldRelativePath: "src/components/Button.tsx",
@@ -63,36 +92,62 @@ describe("IDE Mode filesystemService", () => {
   });
 });
 
-describe("ASAR Patcher install & two-mode uninstall", () => {
-  it("installs into app.asar, keeps config on --keep-config, and wipes on --purge", async () => {
+describe("Vencord-style Stub ASAR Patcher & Uninstaller", () => {
+  it("swaps app.asar -> _app.asar (+ .unpacked), deploys runtime dist, and restores cleanly", async () => {
     const t3proHome = makeTempDir("t3pro-home-");
     process.env.T3PRO_HOME = t3proHome;
     config.reload();
 
     const fakeApp = makeTempDir("t3pro-app-");
     const resourcesDir = path.join(fakeApp, "resources");
-    const srcAsarDir = makeTempDir("t3pro-asar-src-");
-    fs.mkdirSync(resourcesDir, { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "dist-electron"), { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "dist"), { recursive: true });
-    fs.writeFileSync(
-      path.join(srcAsarDir, "package.json"),
-      JSON.stringify({ name: "fake-t3", main: "dist-electron/boot.cjs" }),
+    const appAsar = path.join(resourcesDir, "app.asar");
+    writeFakeUpstreamAsar(appAsar, {
+      "package.json": JSON.stringify({ name: "t3code", main: "apps/desktop/dist-electron/boot.cjs" }),
+      "boot.cjs": "// upstream boot\n",
+    });
+    const unpackedHelper = path.join(
+      resourcesDir,
+      "app.asar.unpacked",
+      "node_modules",
+      "node-pty",
+      "build",
+      "Release",
+      "spawn-helper",
     );
-    fs.writeFileSync(path.join(srcAsarDir, "dist-electron", "boot.cjs"), "// original boot\n");
-    fs.writeFileSync(path.join(srcAsarDir, "dist", "index.html"), "<html><head></head><body></body></html>");
-    await createPackage(srcAsarDir, path.join(resourcesDir, "app.asar"));
+    fs.mkdirSync(path.dirname(unpackedHelper), { recursive: true });
+    fs.writeFileSync(unpackedHelper, "ELF_HELPER");
 
     const installation = locateT3Code(fakeApp);
     expect(installation.kind).toBe("desktop-asar");
 
     const marker = await installPatch(installation);
     expect(marker.t3proVersion).toBe("0.1.0");
+    expect(marker.mode).toBe("vencord-stub");
     expect((await getPatchStatus(installation)).patched).toBe(true);
+    expect(isT3ProStubAsar(appAsar)).toBe(true);
+    expect(fs.existsSync(path.join(resourcesDir, "_app.asar"))).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(
+          resourcesDir,
+          "_app.asar.unpacked",
+          "node_modules",
+          "node-pty",
+          "build",
+          "Release",
+          "spawn-helper",
+        ),
+      ),
+    ).toBe(true);
+    expect(fs.existsSync(path.join(t3proHome, "dist", "renderer.js"))).toBe(true);
+    expect(fs.existsSync(path.join(t3proHome, "dist", "renderer.css"))).toBe(true);
 
     config.updateUserSettings({ core: { activeViewMode: "ide" } });
     await uninstallPatch(installation, { keepConfig: true });
     expect((await getPatchStatus(installation)).patched).toBe(false);
+    expect(isT3ProStubAsar(appAsar)).toBe(false);
+    expect(fs.existsSync(path.join(resourcesDir, "_app.asar"))).toBe(false);
+    expect(fs.existsSync(unpackedHelper)).toBe(true);
     expect(fs.existsSync(path.join(t3proHome, "settings.json"))).toBe(true);
 
     await installPatch(installation);
@@ -100,100 +155,41 @@ describe("ASAR Patcher install & two-mode uninstall", () => {
     expect(fs.existsSync(t3proHome)).toBe(false);
   });
 
-  it("patches macOS/Linux embedded server+web inside app.asar using delta patch-manifest.json", async () => {
+  it("detects external T3 Code updates and avoids downgrading app.asar on uninstall", async () => {
     const t3proHome = makeTempDir("t3pro-home-");
-    const fakeProject = makeTempDir("t3pro-proj-");
     process.env.T3PRO_HOME = t3proHome;
     config.reload();
-    (config as unknown as { store: { paths: { projectRoot: string } } }).store.paths.projectRoot =
-      fakeProject;
 
-    fs.mkdirSync(path.join(fakeProject, "dist", "injected"), { recursive: true });
-    fs.writeFileSync(path.join(fakeProject, "dist", "injected", "t3pro-client.js"), "window.__t3pro=1;");
-    fs.writeFileSync(path.join(fakeProject, "dist", "injected", "t3pro-styles.css"), "body{}");
-
-    fs.mkdirSync(path.join(fakeProject, "t3code", "apps", "desktop", "dist-electron"), {
-      recursive: true,
-    });
-    fs.mkdirSync(path.join(fakeProject, "t3code", "apps", "server", "dist"), { recursive: true });
-    fs.mkdirSync(path.join(fakeProject, "t3code", "apps", "web", "dist", "assets"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(fakeProject, "t3code", "apps", "desktop", "dist-electron", "preload.cjs"),
-      "// patched preload\n",
-    );
-    fs.writeFileSync(
-      path.join(fakeProject, "t3code", "apps", "server", "dist", "ws-new.mjs"),
-      "// patched server\n",
-    );
-    fs.writeFileSync(
-      path.join(fakeProject, "t3code", "apps", "web", "dist", "assets", "new-chunk.js"),
-      "// patched web\n",
-    );
-    fs.writeFileSync(
-      path.join(fakeProject, "t3code", "patch-manifest.json"),
-      JSON.stringify({
-        version: 1,
-        removedServerFiles: ["ws-old.mjs"],
-        removedClientFiles: ["assets/old-chunk.js"],
-        removedDesktopFiles: [],
-      }),
-    );
-
-    const fakeApp = path.join(makeTempDir("t3pro-macapp-"), "T3 Code.app");
-    const resourcesDir = path.join(fakeApp, "Contents", "Resources");
-    const srcAsarDir = makeTempDir("t3pro-macasar-src-");
-    fs.mkdirSync(resourcesDir, { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "apps", "desktop", "dist-electron"), { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "apps", "server", "dist", "client", "assets"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(srcAsarDir, "package.json"),
-      JSON.stringify({ name: "t3code", main: "apps/desktop/dist-electron/boot.cjs" }),
-    );
-    fs.writeFileSync(
-      path.join(srcAsarDir, "apps", "desktop", "dist-electron", "boot.cjs"),
-      "// original boot\n",
-    );
-    fs.writeFileSync(
-      path.join(srcAsarDir, "apps", "desktop", "dist-electron", "preload.cjs"),
-      "// original preload\n",
-    );
-    fs.writeFileSync(
-      path.join(srcAsarDir, "apps", "server", "dist", "ws-old.mjs"),
-      "// old server\n",
-    );
-    fs.writeFileSync(
-      path.join(srcAsarDir, "apps", "server", "dist", "client", "assets", "old-chunk.js"),
-      "// old web\n",
-    );
-    fs.writeFileSync(
-      path.join(srcAsarDir, "apps", "server", "dist", "client", "assets", "docx_edit_bg-123.wasm"),
-      "WASM_BIN",
-    );
-    await createPackage(srcAsarDir, path.join(resourcesDir, "app.asar"));
+    const fakeApp = makeTempDir("t3pro-update-app-");
+    const resourcesDir = path.join(fakeApp, "resources");
+    const appAsar = path.join(resourcesDir, "app.asar");
+    writeFakeUpstreamAsar(appAsar, { "package.json": '{"name":"t3code","main":"boot.cjs"}' });
 
     const installation = locateT3Code(fakeApp);
-    expect(installation.serverAsarPath).toBeUndefined();
     await installPatch(installation);
+    expect((await getPatchStatus(installation)).patched).toBe(true);
 
-    const entries = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(hasAsarEntry(entries, "/apps/desktop/dist-electron/t3pro-bootstrap.cjs")).toBe(true);
-    expect(hasAsarEntry(entries, "/apps/server/dist/ws-new.mjs")).toBe(true);
-    expect(hasAsarEntry(entries, "/apps/server/dist/ws-old.mjs")).toBe(false);
-    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/new-chunk.js")).toBe(true);
-    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/old-chunk.js")).toBe(false);
-    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/docx_edit_bg-123.wasm")).toBe(true);
+    // Simulate T3 Code auto-updater overwriting app.asar with a newer upstream build
+    writeFakeUpstreamAsar(appAsar, {
+      "package.json": '{"name":"t3code","version":"2.0.0","main":"boot.cjs"}',
+      "v2-marker.txt": "v2",
+    });
 
+    expect((await getPatchStatus(installation)).patched).toBe(false);
     await uninstallPatch(installation, { keepConfig: true });
-    const restored = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(hasAsarEntry(restored, "/apps/server/dist/ws-old.mjs")).toBe(true);
-    expect(hasAsarEntry(restored, "/apps/server/dist/ws-new.mjs")).toBe(false);
+
+    const headerAfter = readAsarHeader(appAsar);
+    expect(Boolean(headerAfter?.header.files && "v2-marker.txt" in headerAfter.header.files)).toBe(true);
+    expect(fs.existsSync(path.join(resourcesDir, "_app.asar"))).toBe(false);
   });
 
-  it("detects Linux .deb / AUR layouts and gives clear error for AppImage files", () => {
+  it("supports stub ASAR round-trip metadata and Linux .deb / AppImage detection", () => {
+    const tmp = makeTempDir("t3pro-stub-");
+    const stubPath = path.join(tmp, "app.asar");
+    const { headerSha256 } = writeStubAsar(stubPath, { entryCode: "console.log(1);" });
+    expect(isT3ProStubAsar(stubPath)).toBe(true);
+    expect(readAsarHeader(stubPath)?.headerSha256).toBe(headerSha256);
+
     const linuxOptBeta = makeTempDir("t3pro-linux-beta-");
     fs.mkdirSync(path.join(linuxOptBeta, "resources"), { recursive: true });
     fs.writeFileSync(path.join(linuxOptBeta, "resources", "app.asar"), "asar");
@@ -206,74 +202,50 @@ describe("ASAR Patcher install & two-mode uninstall", () => {
     fs.writeFileSync(appImageFile, "fake-appimage");
     expect(() => inspectInstallationPath(appImageFile)).toThrow(/AppImage is a read-only SquashFS/);
   });
+});
 
-  it("preserves extensionless unpacked binaries (spawn-helper) and detects external app.asar updates", async () => {
-    const t3proHome = makeTempDir("t3pro-home-");
-    process.env.T3PRO_HOME = t3proHome;
-    config.reload();
+describe("Vencord-style Runtime ESM Patcher & CSP", () => {
+  it("applies regex patches with \\i wildcards and isolates throwing replacements", () => {
+    const source = `function AppError(){return e("Something went wrong.");}`;
+    const patched = applyEsmPatches(source, [
+      {
+        plugin: "test-patch",
+        find: "Something went wrong.",
+        replacement: {
+          match: /\i\("Something went wrong\."\)/,
+          replace: 'h("T3 Pro Error")',
+        },
+      },
+      {
+        plugin: "bad-patch",
+        find: "AppError",
+        replacement: {
+          match: /AppError/,
+          replace: () => {
+            throw new Error("boom");
+          },
+        },
+      },
+    ]);
+    expect(patched).toBe('function AppError(){return h("T3 Pro Error");}');
+  });
 
-    const fakeApp = makeTempDir("t3pro-unpacked-app-");
-    const resourcesDir = path.join(fakeApp, "resources");
-    const srcAsarDir = makeTempDir("t3pro-unpacked-src-");
-    fs.mkdirSync(resourcesDir, { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "dist-electron"), { recursive: true });
-    fs.mkdirSync(path.join(srcAsarDir, "node_modules", "node-pty", "build", "Release"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(srcAsarDir, "package.json"),
-      JSON.stringify({ name: "fake-t3", main: "dist-electron/boot.cjs" }),
-    );
-    fs.writeFileSync(path.join(srcAsarDir, "dist-electron", "boot.cjs"), "// boot\n");
-    fs.writeFileSync(
-      path.join(srcAsarDir, "node_modules", "node-pty", "build", "Release", "spawn-helper"),
-      "ELF_HELPER",
-    );
-    await createPackageWithOptions(srcAsarDir, path.join(resourcesDir, "app.asar"), {
-      unpack: "spawn-helper",
-    });
-
-    const installation = locateT3Code(fakeApp);
-    await installPatch(installation);
-
-    expect(
-      fs.existsSync(
-        path.join(
-          resourcesDir,
-          "app.asar.unpacked",
-          "node_modules",
-          "node-pty",
-          "build",
-          "Release",
-          "spawn-helper",
-        ),
-      ),
-    ).toBe(true);
-
-    // Simulate T3 Code auto-update overwriting app.asar with a newer unpatched build
-    const updatedSrc = makeTempDir("t3pro-updated-src-");
-    fs.mkdirSync(path.join(updatedSrc, "dist-electron"), { recursive: true });
-    fs.writeFileSync(
-      path.join(updatedSrc, "package.json"),
-      JSON.stringify({ name: "fake-t3", main: "dist-electron/boot.cjs" }),
-    );
-    fs.writeFileSync(path.join(updatedSrc, "dist-electron", "boot.cjs"), "// v2 boot\n");
-    fs.writeFileSync(path.join(updatedSrc, "dist-electron", "v2-marker.txt"), "v2");
-    await createPackage(updatedSrc, path.join(resourcesDir, "app.asar"));
-    uncache(path.join(resourcesDir, "app.asar"));
-
-    const statusAfterUpdate = await getPatchStatus(installation);
-    expect(statusAfterUpdate.patched).toBe(false);
-
-    // Uninstalling after an external update must not downgrade app.asar to the old backup
-    await uninstallPatch(installation, { keepConfig: true });
-    const postUninstallEntries = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(hasAsarEntry(postUninstallEntries, "/dist-electron/v2-marker.txt")).toBe(true);
+  it("relaxes CSP headers without stripping existing directives", () => {
+    const headers: Record<string, string[]> = {
+      "Content-Security-Policy": ["default-src 'self'; style-src 'self'; connect-src 'self'"],
+      "Content-Security-Policy-Report-Only": ["default-src 'none'"],
+    };
+    patchCspHeaders(headers);
+    expect(headers["Content-Security-Policy-Report-Only"]).toBeUndefined();
+    const policy = headers["Content-Security-Policy"]?.[0] ?? "";
+    expect(policy).toContain("style-src 'self' 'unsafe-inline'");
+    expect(policy).toContain("https://raw.githubusercontent.com");
+    expect(policy).toContain("t3pro:");
   });
 });
 
 describe("Hot-reload PluginManager & discord-rpc test plugin", () => {
-  it("validates, hot-loads, invokes RPC, and hot-unloads discord-rpc", async () => {
+  it("validates, hot-loads, invokes RPC, hot-unloads, and deletes discord-rpc", async () => {
     const t3proHome = makeTempDir("t3pro-plugin-home-");
     process.env.T3PRO_HOME = t3proHome;
     config.reload();
@@ -307,5 +279,9 @@ describe("Hot-reload PluginManager & discord-rpc test plugin", () => {
 
     await manager.togglePlugin("discord-rpc", false);
     expect(manager.list().find((p) => p.manifest.id === "discord-rpc")?.active).toBe(false);
+
+    await manager.deletePlugin("discord-rpc");
+    expect(fs.existsSync(destPluginDir)).toBe(false);
+    expect(manager.list().some((p) => p.manifest.id === "discord-rpc")).toBe(false);
   });
 });

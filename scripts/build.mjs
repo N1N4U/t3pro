@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { build } from "esbuild";
 
 fs.rmSync("dist", { recursive: true, force: true });
@@ -19,6 +18,36 @@ await build({
   banner: {
     js: 'import { createRequire as __t3proCreateRequire } from "node:module"; const require = __t3proCreateRequire(import.meta.url);',
   },
+});
+
+await build({
+  entryPoints: ["src/main/index.ts"],
+  outfile: "dist/patcher.js",
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "cjs",
+  external: ["electron", "original-fs"],
+  logOverride: {
+    "empty-import-meta": "silent",
+  },
+  minify: true,
+  sourcemap: false,
+});
+
+await build({
+  entryPoints: ["src/preload/index.ts"],
+  outfile: "dist/preload.js",
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "cjs",
+  external: ["electron"],
+  logOverride: {
+    "empty-import-meta": "silent",
+  },
+  minify: true,
+  sourcemap: false,
 });
 
 await build({

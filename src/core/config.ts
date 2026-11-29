@@ -8,7 +8,9 @@ const DEBUG = false;
 
 type ConfigStore = Record<string, unknown>;
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const currentFilename =
+  typeof __filename !== "undefined" ? __filename : fileURLToPath(import.meta.url);
+const __dirname = path.dirname(currentFilename);
 const PROJECT_ROOT =
   path.basename(__dirname) === "dist"
     ? path.resolve(__dirname, "..")
@@ -40,6 +42,10 @@ function loadDotEnv(envPath: string): Record<string, string> {
 function deepMerge(base: ConfigStore, override: ConfigStore): ConfigStore {
   const out: ConfigStore = { ...base };
   for (const [key, val] of Object.entries(override)) {
+    if (val === undefined) {
+      delete out[key];
+      continue;
+    }
     if (
       val !== null &&
       typeof val === "object" &&

@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -44,57 +44,27 @@ jobs:
       - name: Run T3 Pro tests
         run: pnpm test
 
-      - name: Prepare patched t3code delta dist
-        id: t3code_dist
+      - name: Package release bundle & checksums
+        id: pkg
         env:
-          pnpm_config_manage_package_manager_versions: "false"
+          GH_REPO: ${{ github.repository }}
         run: |
           RELEASE_TAG="latest"
           if [ "${{ github.ref_name }}" = "dev" ]; then
             RELEASE_TAG="dev-latest"
           fi
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          TARGET_COMMIT=$(tr -d '[:space:]' < patches/t3code-commit.txt)
-          PATCH_HASH=$(sha256sum patches/t3code.patch | cut -c1-10)
-          DIST_ASSET="t3code-delta-${TARGET_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
-          echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
-          CACHE_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${DIST_ASSET}"
-          if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
-            echo "Reusing cached ${DIST_ASSET}"
-          else
-            echo "Building unpatched baseline at ${TARGET_COMMIT}..."
-            git clone --filter=blob:none https://github.com/pingdotgg/t3code.git t3code-src
-            git -C t3code-src checkout "$TARGET_COMMIT"
-            pnpm --dir t3code-src install --frozen-lockfile
-            pnpm --dir t3code-src/apps/server exec vp pack
-            pnpm --dir t3code-src --filter @t3tools/web build
-            pnpm --dir t3code-src/apps/desktop exec vp pack
-            node scripts/create-delta-dist.mjs snapshot t3code-src t3code-base-snapshot.json
 
-            echo "Building patched t3code at ${TARGET_COMMIT}..."
-            git -C t3code-src apply --whitespace=nowarn ../patches/t3code.patch
-            pnpm --dir t3code-src/apps/server exec vp pack
-            pnpm --dir t3code-src --filter @t3tools/web build
-            pnpm --dir t3code-src/apps/desktop exec vp pack
-            node scripts/create-delta-dist.mjs diff t3code-src t3code-base-snapshot.json t3code-dist-stage
-            tar -czf "$DIST_ASSET" -C t3code-dist-stage .
-          fi
-
-      - name: Package release bundle & checksums
-        env:
-          GH_REPO: ${{ github.repository }}
-        run: |
           mkdir -p release-stage
           cp -r dist package.json settings.json sdk plugins release-stage/
           find release-stage/dist -name "*.map" -delete
-          tar -xzf "${{ steps.t3code_dist.outputs.dist_asset }}" -C release-stage/
           tar -czf t3pro-bundle.tar.gz -C release-stage .
           (cd release-stage && zip -r ../t3pro-bundle.zip .)
           node -e '
             const crypto = require("node:crypto");
             const fs = require("node:fs");
             const pkg = require("./package.json");
-            const tag = "${{ steps.t3code_dist.outputs.release_tag }}";
+            const tag = "${{ github.ref_name }}" === "dev" ? "dev-latest" : "latest";
             const repo = process.env.GH_REPO;
             const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
             fs.writeFileSync("latest.json", JSON.stringify({
@@ -107,21 +77,18 @@ jobs:
               bundleTarSha256: sha256("t3pro-bundle.tar.gz")
             }, null, 2));
           '
-          sha256sum latest.json t3pro-bundle.tar.gz t3pro-bundle.zip "${{ steps.t3code_dist.outputs.dist_asset }}" > SHA256SUMS.txt
+          sha256sum latest.json t3pro-bundle.tar.gz t3pro-bundle.zip > SHA256SUMS.txt
 
-      - name: Prune old t3code-dist assets from release
+      - name: Prune legacy t3code-dist assets from release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ steps.t3code_dist.outputs.release_tag }}"
-          KEEP="${{ steps.t3code_dist.outputs.dist_asset }}"
+          TAG="${{ steps.pkg.outputs.release_tag }}"
           ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
           for asset in $ASSETS; do
             case "$asset" in
               t3code-dist-*.tar.gz|t3code-delta-*.tar.gz)
-                if [ "$asset" != "$KEEP" ]; then
-                  gh release delete-asset "$TAG" "$asset" --yes || true
-                fi
+                gh release delete-asset "$TAG" "$asset" --yes || true
                 ;;
             esac
           done
@@ -129,7 +96,7 @@ jobs:
       - name: Publish rolling release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ steps.t3code_dist.outputs.release_tag }}
+          tag_name: ${{ steps.pkg.outputs.release_tag }}
           name: ${{ github.ref_name == 'dev' && 'T3 Pro (Dev)' || 'T3 Pro' }}
           prerelease: ${{ github.ref_name == 'dev' }}
           make_latest: ${{ github.ref_name == 'main' }}
@@ -138,6 +105,5 @@ jobs:
             SHA256SUMS.txt
             t3pro-bundle.tar.gz
             t3pro-bundle.zip
-            ${{ steps.t3code_dist.outputs.dist_asset }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

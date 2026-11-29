@@ -16,5 +16,4 @@
 - [ ] `pnpm run build` passes
 - [ ] `pnpm run validate:plugins` passes
 - [ ] `pnpm test` passes
-- [ ] Any changes to `patches/t3code.patch` were tested cleanly against `patches/t3code-commit.txt`
-- [ ] No generated `dist/`, `logs/`, or `t3code/` artifacts are committed
+- [ ] No generated `dist/` or `logs/` artifacts are committed

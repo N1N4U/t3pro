@@ -720,7 +720,7 @@ function renderProSettingsBody(tab: ProTab): string {
               ),
               renderNativeSettingsRow(
                 "Restore Original T3 Code",
-                "Revert app.asar to its unpatched backup (use uninstall.ps1 or uninstall.sh).",
+                "Revert stub app.asar back to original _app.asar (use uninstall.ps1 or uninstall.sh).",
                 `<span class="t3pro-pill-tag">Backup Ready</span>`,
               ),
             ].join(""),
@@ -887,6 +887,12 @@ function openAddPluginModal(): void {
     const val = (backdrop.querySelector<HTMLInputElement>("[data-t3pro-pkg-path]")?.value ?? "").trim();
     if (!val) return;
     pushClientLog("info", "plugins", `Requested package install: ${val}`);
+    void invokeMain<UiNode[]>("t3pro:plugins:installArchive", { path: val })
+      .then((bundles) => {
+        if (Array.isArray(bundles)) applyPluginBundles(bundles);
+        showSdkToast("Plugin package installed");
+      })
+      .catch((err) => showSdkToast(`Install failed: ${String(err)}`));
     window.dispatchEvent(new CustomEvent("t3pro:pluginInstallPackage", { detail: { path: val } }));
     close();
   });
@@ -894,26 +900,14 @@ function openAddPluginModal(): void {
   backdrop.querySelector("[data-t3pro-modal-clone-git]")?.addEventListener("click", () => {
     const url = (backdrop.querySelector<HTMLInputElement>("[data-t3pro-git-url]")?.value ?? "").trim();
     if (!url) return;
-    const slug = url.split("/").at(-1)?.replace(/\.git$/i, "") || `plugin-${Date.now()}`;
-    const plugins = loadPlugins();
-    if (!plugins.some((p) => p.id === slug)) {
-      plugins.push({
-        id: slug,
-        name: slug,
-        description: `Installed from ${url}`,
-        version: "0.1.0",
-        author: "Community",
-        tags: ["Utilities"],
-        enabled: true,
-        isNew: true,
-        keybind: "",
-        settings: {},
-      });
-      savePlugins(plugins);
-    }
-    pushClientLog("info", "plugins", `Cloned plugin repository: ${url}`);
+    pushClientLog("info", "plugins", `Cloning plugin repository: ${url}`);
+    void invokeMain<UiNode[]>("t3pro:plugins:installGit", { url })
+      .then((bundles) => {
+        if (Array.isArray(bundles)) applyPluginBundles(bundles);
+        showSdkToast("Plugin repository installed");
+      })
+      .catch((err) => showSdkToast(`Clone failed: ${String(err)}`));
     window.dispatchEvent(new CustomEvent("t3pro:pluginCloneGit", { detail: { url } }));
-    rerenderActiveProPanel();
     close();
   });
 
@@ -929,11 +923,30 @@ const pluginSettingsSchemas = new Map<string, { nodes: UiNode[]; onAction?: (act
 const activeClientCleanups = new Map<string, () => void>();
 const pluginCommands = new Map<string, { pluginId: string; label: string; keybind?: string; run: () => void | Promise<void> }>();
 
+function getT3ProNative(): {
+  invoke?: (channel: string, payload?: unknown) => Promise<unknown>;
+  onEvent?: (listener: (ev: { channel?: string; payload?: unknown }) => void) => () => void;
+  showNativeNotification?: (payload: {
+    title: string;
+    body: string;
+    silent?: boolean;
+    threadId?: string;
+    environmentId?: string;
+    category?: string;
+  }) => Promise<unknown>;
+} | undefined {
+  return (window as unknown as { t3proNative?: ReturnType<typeof getT3ProNative> }).t3proNative;
+}
+
 function getDesktopBridge(): Record<string, any> | undefined {
   return (window as unknown as { desktopBridge?: Record<string, any> }).desktopBridge;
 }
 
 async function invokeMain<T = unknown>(channel: string, payload?: unknown): Promise<T | undefined> {
+  const native = getT3ProNative();
+  if (native && typeof native.invoke === "function") {
+    return (await native.invoke(channel, payload)) as T;
+  }
   const bridge = getDesktopBridge();
   if (bridge && typeof bridge.t3proInvoke === "function") {
     return (await bridge.t3proInvoke(channel, payload)) as T;
@@ -1621,21 +1634,20 @@ async function sendNativeNotification(payload: {
     }
   }
   pushClientLog("info", "notifications", `[${payload.category}] ${payload.title}: ${payload.body}`);
-  const bridge = (
-    window as unknown as {
-      desktopBridge?: {
-        showNativeNotification?: (p: {
-          title: string;
-          body: string;
-          silent?: boolean;
-          threadId?: string;
-          environmentId?: string;
-          category?: string;
-        }) => Promise<void>;
-      };
-    }
-  ).desktopBridge;
+  const native = getT3ProNative();
+  const bridge = getDesktopBridge();
   try {
+    if (native?.showNativeNotification) {
+      await native.showNativeNotification({
+        title: payload.title,
+        body: payload.body,
+        silent: !prefs.sound,
+        ...(payload.threadId ? { threadId: payload.threadId } : {}),
+        ...(payload.environmentId ? { environmentId: payload.environmentId } : {}),
+        category: payload.category,
+      });
+      return true;
+    }
     if (bridge?.showNativeNotification) {
       await bridge.showNativeNotification({
         title: payload.title,
@@ -1923,20 +1935,27 @@ function initT3ProClient(): void {
     });
   }
 
+  const handleMainEvent = (ev: { channel?: string; payload?: any }) => {
+    if (ev.channel === "t3pro:plugins:updated" && Array.isArray(ev.payload)) {
+      applyPluginBundles(ev.payload);
+    } else if (ev.channel === "t3pro:plugin:event" && ev.payload) {
+      emitEvent(`plugin:${ev.payload.pluginId}:${ev.payload.event}`, ev.payload.payload);
+    } else if (ev.channel === "t3pro:plugin:fault" && ev.payload) {
+      pushClientLog("error", `plugin:${ev.payload.pluginId}`, ev.payload.error ?? "Plugin faulted");
+      showSdkToast(`Plugin "${ev.payload.pluginId}" hit an error.`);
+    } else if (ev.channel === "t3pro:plugin:notify" && ev.payload) {
+      void sendNativeNotification({ category: "hotReloadEvents", ...ev.payload, force: true });
+    } else if (ev.channel === "t3pro:notify:click" && ev.payload) {
+      window.dispatchEvent(new CustomEvent("t3pro:notificationClick", { detail: ev.payload }));
+    }
+  };
+  const native = getT3ProNative();
+  if (native && typeof native.onEvent === "function") {
+    native.onEvent(handleMainEvent);
+  }
   const bridge = getDesktopBridge();
   if (bridge && typeof bridge.onT3ProEvent === "function") {
-    bridge.onT3ProEvent((ev: { channel?: string; payload?: any }) => {
-      if (ev.channel === "t3pro:plugins:updated" && Array.isArray(ev.payload)) {
-        applyPluginBundles(ev.payload);
-      } else if (ev.channel === "t3pro:plugin:event" && ev.payload) {
-        emitEvent(`plugin:${ev.payload.pluginId}:${ev.payload.event}`, ev.payload.payload);
-      } else if (ev.channel === "t3pro:plugin:fault" && ev.payload) {
-        pushClientLog("error", `plugin:${ev.payload.pluginId}`, ev.payload.error ?? "Plugin faulted");
-        showSdkToast(`Plugin "${ev.payload.pluginId}" hit an error.`);
-      } else if (ev.channel === "t3pro:plugin:notify" && ev.payload) {
-        void sendNativeNotification({ category: "hotReloadEvents", ...ev.payload, force: true });
-      }
-    });
+    bridge.onT3ProEvent(handleMainEvent);
   }
   void syncPluginsFromHost();
 

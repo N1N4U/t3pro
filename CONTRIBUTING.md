@@ -19,21 +19,12 @@ pnpm run validate:plugins
 pnpm test
 ```
 
-## Working on the Patcher & CLI
+## Working on the Patcher, Main Runtime & CLI
 
-- `src/patcher/` handles locating T3 Code installations and patching `app.asar` / `server.asar` / `web-dist`.
-- `src/injected/` builds the browser overlay (`t3pro-client.js` + `t3pro-styles.css`) via `scripts/build.mjs`.
-- Always test `install`, `status`, and both `--keep-config` and `--purge` `uninstall` modes on synthetic or sandboxed ASAR targets via Vitest (`src/__tests__/t3pro.test.ts`).
-
-## Updating `patches/t3code.patch`
-
-`patches/t3code-commit.txt` pins the upstream [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) commit that `patches/t3code.patch` applies to during CI delta builds.
-
-- Keep `patches/t3code.patch` encoded as UTF-8 with LF line endings.
-- Verify it applies cleanly before opening a PR:
-  ```bash
-  git -C /path/to/t3code apply --check /path/to/t3pro/patches/t3code.patch
-  ```
+- `src/patcher/` swaps `app.asar` -> `_app.asar` (+ `_app.asar.unpacked`), writes a lightweight stub `app.asar` pointing to `~/.t3pro/dist/patcher.js`, and deploys runtime bundles.
+- `src/main/` (`patcher.js`) hooks `BrowserWindow`, relaxes CSP, manages IPC/plugins/FS, and runs the Vite ESM runtime patcher (`src/main/esmPatcher.ts`).
+- `src/preload/` (`preload.js`) exposes `window.t3proNative` and injects the renderer overlay (`src/injected/`).
+- Always test `install`, `status`, and both `--keep-config` and `--purge` `uninstall` modes on synthetic ASAR targets via Vitest (`src/__tests__/t3pro.test.ts`).
 
 ## Writing Plugins
 

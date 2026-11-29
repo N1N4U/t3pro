@@ -15,7 +15,6 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@electron/asar": "^3.2.18",
     "adm-zip": "^0.5.16"
   },
   "devDependencies": {

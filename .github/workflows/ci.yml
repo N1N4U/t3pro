@@ -71,31 +71,38 @@ jobs:
               const os = await import("node:os");
               const path = await import("node:path");
               const { execFileSync } = await import("node:child_process");
-              const { createPackageWithOptions } = await import("@electron/asar");
 
               const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-ci-smoke-"));
               try {
                 const bundleDir = path.join(tmp, "bundle");
                 const homeDir = path.join(tmp, "home");
                 const appDir = path.join(tmp, "app");
-                const srcAsar = path.join(tmp, "srcAsar");
+                const resourcesDir = path.join(appDir, "resources");
                 fs.mkdirSync(bundleDir, { recursive: true });
                 for (const item of ["dist", "package.json", "settings.json", "plugins", "sdk"]) {
                   fs.cpSync(item, path.join(bundleDir, item), { recursive: true });
                 }
-                fs.mkdirSync(path.join(appDir, "resources"), { recursive: true });
-                fs.mkdirSync(path.join(srcAsar, "apps", "desktop", "dist-electron"), { recursive: true });
-                fs.mkdirSync(path.join(srcAsar, "node_modules", "node-pty", "build", "Release"), { recursive: true });
-                fs.writeFileSync(path.join(srcAsar, "package.json"), JSON.stringify({ name: "t3code", main: "apps/desktop/dist-electron/boot.cjs" }));
-                fs.writeFileSync(path.join(srcAsar, "apps", "desktop", "dist-electron", "boot.cjs"), "// boot\n");
-                fs.writeFileSync(path.join(srcAsar, "node_modules", "node-pty", "build", "Release", "spawn-helper"), "HELPER");
-                await createPackageWithOptions(srcAsar, path.join(appDir, "resources", "app.asar"), { unpack: "spawn-helper" });
+                fs.mkdirSync(path.join(resourcesDir, "app.asar.unpacked", "node_modules", "node-pty"), { recursive: true });
+                fs.writeFileSync(path.join(resourcesDir, "app.asar"), "ORIG_UPSTREAM_ASAR");
+                fs.writeFileSync(
+                  path.join(resourcesDir, "app.asar.unpacked", "node_modules", "node-pty", "spawn-helper"),
+                  "HELPER",
+                );
 
                 const env = { ...process.env, T3PRO_HOME: homeDir };
                 execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "plugins"], { cwd: bundleDir, env, stdio: "inherit" });
                 execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "install", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
+                if (!fs.existsSync(path.join(resourcesDir, "_app.asar")) || !fs.existsSync(path.join(resourcesDir, "_app.asar.unpacked"))) {
+                  throw new Error("Expected _app.asar and _app.asar.unpacked after stub install");
+                }
+                if (!fs.existsSync(path.join(homeDir, "dist", "patcher.js")) || !fs.existsSync(path.join(homeDir, "dist", "preload.js"))) {
+                  throw new Error("Expected runtime patcher.js and preload.js in T3PRO_HOME/dist");
+                }
                 execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "status", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
                 execFileSync("node", [path.join(bundleDir, "dist", "index.js"), "uninstall", "--purge", "--path", appDir], { cwd: bundleDir, env, stdio: "inherit" });
+                if (fs.readFileSync(path.join(resourcesDir, "app.asar"), "utf8") !== "ORIG_UPSTREAM_ASAR") {
+                  throw new Error("Expected original app.asar to be restored");
+                }
               } finally {
                 fs.rmSync(tmp, { recursive: true, force: true });
               }
