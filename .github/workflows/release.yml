@@ -92,6 +92,23 @@ jobs:
             }, null, 2));
           '
 
+      - name: Prune old t3code-dist assets from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.t3code_dist.outputs.release_tag }}"
+          KEEP="${{ steps.t3code_dist.outputs.dist_asset }}"
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          for asset in $ASSETS; do
+            case "$asset" in
+              t3code-dist-*.tar.gz)
+                if [ "$asset" != "$KEEP" ]; then
+                  gh release delete-asset "$TAG" "$asset" --yes || true
+                fi
+                ;;
+            esac
+          done
+
       - name: Publish rolling release
         uses: softprops/action-gh-release@v2
         with:
