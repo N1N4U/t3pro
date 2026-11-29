@@ -468,15 +468,19 @@ try {
       }
       return false;
     });
+    const fetchFn =
+      electron.net && typeof electron.net.fetch === "function"
+        ? electron.net.fetch.bind(electron.net)
+        : fetch;
     electron.ipcMain.handle("t3pro:checkUpdates", async () => {
       try {
-        const res = await fetch("https://github.com/N1N4U/t3pro/releases/download/latest/latest.json", {
+        const res = await fetchFn("https://github.com/N1N4U/t3pro/releases/download/latest/latest.json", {
           headers: { "User-Agent": "t3pro-updater" },
         });
-        if (!res.ok) return null;
+        if (!res.ok) return { error: "HTTP " + res.status };
         return await res.json();
-      } catch {
-        return null;
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : String(err) };
       }
     });
     electron.ipcMain.handle("t3pro:plugins:readReadme", async (_e, p) => {
@@ -485,7 +489,7 @@ try {
       if (fs.existsSync(installedReadme)) return fs.readFileSync(installedReadme, "utf8");
       if (typeof p.readmeUrl === "string" && p.readmeUrl.startsWith("https://")) {
         try {
-          const res = await fetch(p.readmeUrl);
+          const res = await fetchFn(p.readmeUrl);
           if (res.ok) return await res.text();
         } catch {}
       }
@@ -499,10 +503,11 @@ try {
       fs.mkdirSync(destDir, { recursive: true });
       const files = Array.isArray(p.files) ? p.files : ["plugin.json", "README.md", "server.js", "ui.js"];
       for (const file of files) {
-        const res = await fetch(p.rawBaseUrl.replace(new RegExp("/$"), "") + "/" + file);
-        if (res.ok) {
-          fs.writeFileSync(path.join(destDir, file), await res.text(), "utf8");
+        const res = await fetchFn(p.rawBaseUrl.replace(new RegExp("/$"), "") + "/" + file);
+        if (!res.ok) {
+          throw new Error("Failed to download " + file + " (HTTP " + res.status + ")");
         }
+        fs.writeFileSync(path.join(destDir, file), await res.text(), "utf8");
       }
       scanPlugins();
       await loadPlugin(p.id);

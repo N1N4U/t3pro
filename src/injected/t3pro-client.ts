@@ -1316,7 +1316,14 @@ function wireProSettingsEvents(panel: HTMLElement): void {
       btn.textContent = "Installing...";
       void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", item)
         .then((bundles) => {
-          if (Array.isArray(bundles)) applyPluginBundles(bundles);
+          if (!Array.isArray(bundles)) {
+            btn.disabled = false;
+            btn.textContent = "Install";
+            showSdkToast(`Install failed: desktop bridge unavailable. Reinstall T3 Pro.`);
+            return;
+          }
+          applyPluginBundles(bundles);
+          rerenderActiveProPanel();
           showSdkToast(`Installed ${item.name}`);
         })
         .catch((err) => {
@@ -1380,10 +1387,14 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     const btn = ev.currentTarget as HTMLButtonElement;
     btn.disabled = true;
     btn.textContent = "Checking...";
-    void invokeMain<{ version?: string; publishedAt?: string } | null>("t3pro:checkUpdates")
+    void invokeMain<{ version?: string; publishedAt?: string; error?: string } | null>("t3pro:checkUpdates")
       .then((data) => {
+        if (data === undefined) {
+          showSdkToast("Desktop bridge unavailable. Restart or reinstall T3 Pro.");
+          return;
+        }
         if (!data?.version) {
-          showSdkToast("Could not check for updates.");
+          showSdkToast(data?.error ? `Update check failed: ${data.error}` : "Could not check for updates.");
           return;
         }
         if (data.version !== "0.1.0") {
@@ -1852,7 +1863,7 @@ function applyPluginBundles(bundles: UiNode[]): void {
       settings: { ...(b.settings ?? {}) },
     };
   });
-  if (merged.length > 0) savePlugins(merged);
+  savePlugins(merged);
 
   for (const cleanup of activeClientCleanups.values()) {
     try { cleanup(); } catch {}
