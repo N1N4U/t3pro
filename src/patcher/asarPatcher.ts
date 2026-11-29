@@ -1,13 +1,17 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createPackageWithOptions, extractAll, listPackage } from "@electron/asar";
+import { createPackageWithOptions, extractAll, getRawHeader, listPackage, uncache } from "@electron/asar";
 import { config } from "../core/config.js";
 import { createLogger } from "../core/logger.js";
+import { fixOwnership } from "../core/ownership.js";
 import {
+  AppError,
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   InternalError,
   NotFoundError,
 } from "../shared/errors/AppError.js";
@@ -562,6 +566,25 @@ try {
 `;
 }
 
+function isAsarPatched(asarPath: string): boolean {
+  if (!fs.existsSync(asarPath)) return false;
+  try {
+    const entries = listPackage(asarPath, { isPack: false });
+    return entries.some((f) => f.includes("t3pro-bootstrap.cjs"));
+  } catch {
+    return false;
+  }
+}
+
+function isWebDistPatched(webIndexPath: string): boolean {
+  if (!fs.existsSync(webIndexPath)) return false;
+  try {
+    return fs.readFileSync(webIndexPath, "utf8").includes(WEB_INJECT_START);
+  } catch {
+    return false;
+  }
+}
+
 export async function getPatchStatus(installation: T3CodeInstallation): Promise<PatchStatus> {
   const backupDir = getBackupDir(installation);
   const markerPath = path.join(backupDir, MARKER_FILENAME);
@@ -569,12 +592,304 @@ export async function getPatchStatus(installation: T3CodeInstallation): Promise<
     fs.existsSync(path.join(backupDir, "app.asar.bak")) ||
     fs.existsSync(path.join(backupDir, "index.html.bak"));
 
-  if (!fs.existsSync(markerPath)) {
+  const isTargetPatched =
+    installation.kind === "desktop-asar" && installation.appAsarPath
+      ? isAsarPatched(installation.appAsarPath)
+      : installation.kind === "web-dist" && installation.webIndexPath
+        ? isWebDistPatched(installation.webIndexPath)
+        : false;
+
+  if (!isTargetPatched) {
     return { patched: false, marker: null, hasBackup };
   }
 
-  const marker = JSON.parse(fs.readFileSync(markerPath, "utf8")) as PatchMarker;
+  const marker = fs.existsSync(markerPath)
+    ? (JSON.parse(fs.readFileSync(markerPath, "utf8")) as PatchMarker)
+    : null;
   return { patched: true, marker, hasBackup };
+}
+
+interface T3CodePatchManifest {
+  readonly version: number;
+  readonly removedClientFiles?: readonly string[];
+  readonly removedServerFiles?: readonly string[];
+  readonly removedDesktopFiles?: readonly string[];
+}
+
+function readPatchManifest(t3codeRoot: string): T3CodePatchManifest | null {
+  const manifestPath = path.join(t3codeRoot, "patch-manifest.json");
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as T3CodePatchManifest;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function removeListedRelativeFiles(baseDir: string, relativeFiles: readonly string[]): void {
+  const resolvedBase = path.resolve(baseDir);
+  for (const rel of relativeFiles) {
+    if (!rel || path.isAbsolute(rel)) continue;
+    const target = path.resolve(resolvedBase, rel);
+    const check = path.relative(resolvedBase, target);
+    if (!check || check.startsWith("..") || path.isAbsolute(check)) continue;
+    fs.rmSync(target, { force: true });
+  }
+}
+
+function applyDistOverlay(
+  srcDir: string,
+  targetDir: string,
+  removedFiles: readonly string[] | undefined,
+): void {
+  if (!fs.existsSync(srcDir)) return;
+  if (removedFiles !== undefined) {
+    removeListedRelativeFiles(targetDir, removedFiles);
+  } else {
+    fs.rmSync(targetDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.cpSync(srcDir, targetDir, {
+    recursive: true,
+    force: true,
+    filter: (src) => !src.endsWith(".map"),
+  });
+}
+
+function applyServerAndClientOverlay(
+  stageDir: string,
+  t3codeRoot: string,
+  manifest: T3CodePatchManifest | null,
+): boolean {
+  const builtServerDist = path.join(t3codeRoot, "apps", "server", "dist");
+  const builtWebDist = path.join(t3codeRoot, "apps", "web", "dist");
+  if (!fs.existsSync(builtServerDist) && !fs.existsSync(builtWebDist)) {
+    return false;
+  }
+
+  const targetServerDist = path.join(stageDir, "apps", "server", "dist");
+  const targetClientDist = path.join(targetServerDist, "client");
+
+  if (manifest) {
+    if (fs.existsSync(builtServerDist)) {
+      applyDistOverlay(builtServerDist, targetServerDist, manifest.removedServerFiles ?? []);
+    }
+    if (fs.existsSync(builtWebDist)) {
+      applyDistOverlay(builtWebDist, targetClientDist, manifest.removedClientFiles ?? []);
+    }
+  } else {
+    if (fs.existsSync(builtServerDist)) {
+      fs.rmSync(targetServerDist, { recursive: true, force: true });
+      fs.mkdirSync(targetServerDist, { recursive: true });
+      fs.cpSync(builtServerDist, targetServerDist, {
+        recursive: true,
+        force: true,
+        filter: (src) => !src.endsWith(".map"),
+      });
+    }
+    if (fs.existsSync(builtWebDist)) {
+      fs.rmSync(targetClientDist, { recursive: true, force: true });
+      fs.mkdirSync(targetClientDist, { recursive: true });
+      fs.cpSync(builtWebDist, targetClientDist, {
+        recursive: true,
+        force: true,
+        filter: (src) => !src.endsWith(".map"),
+      });
+    }
+  }
+  return true;
+}
+
+function collectUnpackedPaths(asarPath: string): string[] {
+  const unpacked: string[] = [];
+  if (!fs.existsSync(asarPath)) return unpacked;
+  try {
+    const { header } = getRawHeader(asarPath);
+    const visit = (node: Record<string, unknown>, prefix: string): void => {
+      const files = node.files as Record<string, Record<string, unknown>> | undefined;
+      if (files && typeof files === "object") {
+        for (const [name, child] of Object.entries(files)) {
+          const next = prefix ? `${prefix}/${name}` : name;
+          if (child.unpacked === true && !child.files) {
+            unpacked.push(next);
+          } else {
+            visit(child, next);
+          }
+        }
+      }
+    };
+    visit(header as unknown as Record<string, unknown>, "");
+  } catch {
+    // Ignore unreadable ASAR headers
+  }
+  return unpacked;
+}
+
+function escapeGlobLiteral(value: string): string {
+  return value.replace(/[?*[\]{}()!]/g, "\\$&");
+}
+
+function getAsarUnpackPattern(stageDir: string, extraUnpackedRelPaths: readonly string[] = []): string {
+  const normalizedStage = escapeGlobLiteral(path.resolve(stageDir).replace(/\\/g, "/"));
+  const patterns = new Set<string>([
+    "*.node",
+    "*.exe",
+    "*.dll",
+    "*.dylib",
+    "*.so",
+    "*.so.*",
+    "spawn-helper",
+  ]);
+  if (os.platform() === "darwin") {
+    for (const ext of ["otf", "ttf", "woff", "woff2", "glb"]) {
+      patterns.add(`${normalizedStage}/apps/server/dist/client/assets/*.${ext}`);
+    }
+  }
+  for (const rel of extraUnpackedRelPaths) {
+    const cleanRel = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (cleanRel) {
+      patterns.add(`${normalizedStage}/${escapeGlobLiteral(cleanRel)}`);
+    }
+  }
+  return `{${[...patterns].join(",")}}`;
+}
+
+function swapAsarAndUnpacked(stagedAsarPath: string, targetAsarPath: string): void {
+  const stagedUnpacked = `${stagedAsarPath}.unpacked`;
+  const targetUnpacked = `${targetAsarPath}.unpacked`;
+  const prevAsar = `${targetAsarPath}.t3pro-prev`;
+  const prevUnpacked = `${targetAsarPath}.t3pro-prev.unpacked`;
+  const rollbacks: Array<{ from: string; to: string }> = [];
+
+  fs.rmSync(prevAsar, { force: true });
+  fs.rmSync(prevUnpacked, { recursive: true, force: true });
+
+  try {
+    if (fs.existsSync(targetAsarPath)) {
+      fs.renameSync(targetAsarPath, prevAsar);
+      rollbacks.push({ from: prevAsar, to: targetAsarPath });
+    }
+    if (fs.existsSync(targetUnpacked)) {
+      fs.renameSync(targetUnpacked, prevUnpacked);
+      rollbacks.push({ from: prevUnpacked, to: targetUnpacked });
+    }
+    fs.renameSync(stagedAsarPath, targetAsarPath);
+    rollbacks.push({ from: targetAsarPath, to: stagedAsarPath });
+    if (fs.existsSync(stagedUnpacked)) {
+      fs.renameSync(stagedUnpacked, targetUnpacked);
+      rollbacks.push({ from: targetUnpacked, to: stagedUnpacked });
+    }
+    fs.rmSync(prevAsar, { force: true });
+    fs.rmSync(prevUnpacked, { recursive: true, force: true });
+    uncache(targetAsarPath);
+  } catch (err) {
+    for (const step of rollbacks.reverse()) {
+      try {
+        if (fs.existsSync(step.from)) {
+          fs.renameSync(step.from, step.to);
+        }
+      } catch {
+        // Best-effort rollback
+      }
+    }
+    throw err;
+  }
+}
+
+async function packAsarAtomically(
+  stageDir: string,
+  targetAsarPath: string,
+  unpackPattern: string,
+): Promise<void> {
+  const tmpAsarPath = `${targetAsarPath}.t3pro-tmp`;
+  const tmpUnpacked = `${tmpAsarPath}.unpacked`;
+  fs.rmSync(tmpAsarPath, { force: true });
+  fs.rmSync(tmpUnpacked, { recursive: true, force: true });
+  try {
+    await createPackageWithOptions(stageDir, tmpAsarPath, { unpack: unpackPattern });
+    swapAsarAndUnpacked(tmpAsarPath, targetAsarPath);
+  } finally {
+    fs.rmSync(tmpAsarPath, { force: true });
+    fs.rmSync(tmpUnpacked, { recursive: true, force: true });
+  }
+}
+
+function restoreAsarAtomically(backupAsarPath: string, targetAsarPath: string): void {
+  const tmpAsarPath = `${targetAsarPath}.t3pro-tmp`;
+  const tmpUnpacked = `${tmpAsarPath}.unpacked`;
+  const backupUnpacked = `${backupAsarPath}.unpacked`;
+  fs.rmSync(tmpAsarPath, { force: true });
+  fs.rmSync(tmpUnpacked, { recursive: true, force: true });
+  try {
+    fs.copyFileSync(backupAsarPath, tmpAsarPath);
+    if (fs.existsSync(backupUnpacked)) {
+      fs.cpSync(backupUnpacked, tmpUnpacked, { recursive: true, verbatimSymlinks: true });
+    }
+    swapAsarAndUnpacked(tmpAsarPath, targetAsarPath);
+  } finally {
+    fs.rmSync(tmpAsarPath, { force: true });
+    fs.rmSync(tmpUnpacked, { recursive: true, force: true });
+  }
+}
+
+function resolveMainEntry(stageDir: string): { mainDir: string; mainFile: string | null } {
+  const pkgJsonPath = path.join(stageDir, "package.json");
+  const defaultMonorepoDir = path.join(stageDir, "apps", "desktop", "dist-electron");
+  let mainDir = fs.existsSync(defaultMonorepoDir)
+    ? defaultMonorepoDir
+    : path.join(stageDir, "dist-electron");
+  let mainFile: string | null = null;
+
+  if (fs.existsSync(pkgJsonPath)) {
+    const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
+      main?: string;
+    };
+    if (pkgJson.main) {
+      mainFile = path.join(stageDir, pkgJson.main);
+      mainDir = path.dirname(mainFile);
+    }
+  }
+  return { mainDir, mainFile };
+}
+
+function resolveMacAppBundlePath(installation: T3CodeInstallation): string | null {
+  if (os.platform() !== "darwin") return null;
+  let cur = path.resolve(installation.resourcesDir);
+  for (let i = 0; i < 4; i++) {
+    if (cur.endsWith(".app")) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function refreshMacSignatureIfNeeded(installation: T3CodeInstallation): void {
+  const appBundle = resolveMacAppBundlePath(installation);
+  if (!appBundle || !fs.existsSync(appBundle)) return;
+  try {
+    execFileSync("xattr", ["-cr", appBundle], { stdio: "ignore" });
+  } catch {
+    // Ignore missing/unsupported extended attributes
+  }
+  try {
+    execFileSync(
+      "codesign",
+      ["--force", "--deep", "--preserve-metadata=entitlements,flags", "--sign", "-", appBundle],
+      { stdio: "ignore" },
+    );
+    log.info("Applied ad-hoc macOS code signature (preserved entitlements)", { appBundle });
+    return;
+  } catch {
+    // Fallback for bundles without existing entitlements/flags metadata
+  }
+  try {
+    execFileSync("codesign", ["--force", "--deep", "--sign", "-", appBundle], { stdio: "ignore" });
+    log.info("Applied ad-hoc macOS code signature", { appBundle });
+  } catch (err) {
+    log.warn("Failed to ad-hoc re-sign macOS app bundle", { appBundle, error: String(err) });
+  }
 }
 
 export async function installPatch(
@@ -589,8 +904,7 @@ export async function installPatch(
   try {
     if (installation.kind === "desktop-asar" && installation.appAsarPath) {
       const appBackupPath = path.join(backupDir, "app.asar.bak");
-      const currentFiles = listPackage(installation.appAsarPath, { isPack: false });
-      const isCurrentlyPatched = currentFiles.some((f) => f.includes("t3pro-bootstrap.cjs"));
+      const isCurrentlyPatched = isAsarPatched(installation.appAsarPath);
 
       if (!isCurrentlyPatched || !fs.existsSync(appBackupPath)) {
         fs.copyFileSync(installation.appAsarPath, appBackupPath);
@@ -600,11 +914,15 @@ export async function installPatch(
         const backupUnpackedDir = `${appBackupPath}.unpacked`;
         if (fs.existsSync(origUnpackedDir)) {
           fs.rmSync(backupUnpackedDir, { recursive: true, force: true });
-          fs.cpSync(origUnpackedDir, backupUnpackedDir, { recursive: true });
+          fs.cpSync(origUnpackedDir, backupUnpackedDir, { recursive: true, verbatimSymlinks: true });
           log.info("Backed up unpatched app.asar.unpacked", { backupUnpackedDir });
         }
       }
       onProgress?.(28, "Backed up original app.asar");
+
+      const projectRoot = config.get<string>("paths.projectRoot");
+      const t3codeRoot = path.join(projectRoot, "t3code");
+      const patchManifest = readPatchManifest(t3codeRoot);
 
       if (installation.serverAsarPath) {
         const serverBackupPath = path.join(backupDir, "server.asar.bak");
@@ -618,25 +936,24 @@ export async function installPatch(
           const backupServerUnpacked = `${serverBackupPath}.unpacked`;
           if (fs.existsSync(origServerUnpacked)) {
             fs.rmSync(backupServerUnpacked, { recursive: true, force: true });
-            fs.cpSync(origServerUnpacked, backupServerUnpacked, { recursive: true });
+            fs.cpSync(origServerUnpacked, backupServerUnpacked, {
+              recursive: true,
+              verbatimSymlinks: true,
+            });
           }
         }
 
-        const projectRoot = config.get<string>("paths.projectRoot");
-        const builtServerDist = path.join(projectRoot, "t3code", "apps", "server", "dist");
-        const builtWebDist = path.join(projectRoot, "t3code", "apps", "web", "dist");
-        if (fs.existsSync(builtServerDist) && fs.existsSync(builtWebDist)) {
+        const builtServerDist = path.join(t3codeRoot, "apps", "server", "dist");
+        const builtWebDist = path.join(t3codeRoot, "apps", "web", "dist");
+        if (fs.existsSync(builtServerDist) || fs.existsSync(builtWebDist)) {
+          const origServerUnpackedPaths = collectUnpackedPaths(serverBackupPath);
           const serverStageDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-server-asar-"));
           try {
             onProgress?.(72, "Extracting server.asar");
             extractAll(serverBackupPath, serverStageDir);
 
             onProgress?.(80, "Injecting native Code Mode & RPCs into server.asar");
-            const targetServerDist = path.join(serverStageDir, "apps", "server", "dist");
-            const targetClientDist = path.join(targetServerDist, "client");
-            fs.cpSync(builtServerDist, targetServerDist, { recursive: true });
-            fs.rmSync(targetClientDist, { recursive: true, force: true });
-            fs.cpSync(builtWebDist, targetClientDist, { recursive: true });
+            applyServerAndClientOverlay(serverStageDir, t3codeRoot, patchManifest);
             fs.writeFileSync(
               path.join(serverStageDir, ".t3pro-server-patched.json"),
               JSON.stringify({ version }),
@@ -644,51 +961,42 @@ export async function installPatch(
             );
 
             onProgress?.(92, "Repacking server.asar");
-            await createPackageWithOptions(serverStageDir, installation.serverAsarPath, {
-              unpack: "*.{node,exe,dll,dylib,so}",
-            });
+            const serverUnpackPattern = getAsarUnpackPattern(serverStageDir, origServerUnpackedPaths);
+            await packAsarAtomically(serverStageDir, installation.serverAsarPath, serverUnpackPattern);
           } finally {
             fs.rmSync(serverStageDir, { recursive: true, force: true });
           }
         }
       }
 
+      const origAppUnpackedPaths = collectUnpackedPaths(appBackupPath);
       const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-asar-"));
       try {
         onProgress?.(45, "Extracting app.asar");
         extractAll(appBackupPath, stageDir);
 
         onProgress?.(65, "Injecting T3 Pro runtime & IDE Mode");
-        const projectRoot = config.get<string>("paths.projectRoot");
-        const builtDesktopDist = path.join(
-          projectRoot,
-          "t3code",
-          "apps",
-          "desktop",
-          "dist-electron",
-        );
+        const { mainDir, mainFile } = resolveMainEntry(stageDir);
+        const builtDesktopDist = path.join(t3codeRoot, "apps", "desktop", "dist-electron");
         if (fs.existsSync(builtDesktopDist)) {
-          fs.cpSync(builtDesktopDist, path.join(stageDir, "dist-electron"), {
+          if (patchManifest?.removedDesktopFiles) {
+            removeListedRelativeFiles(mainDir, patchManifest.removedDesktopFiles);
+          }
+          fs.mkdirSync(mainDir, { recursive: true });
+          fs.cpSync(builtDesktopDist, mainDir, {
             recursive: true,
+            force: true,
             filter: (src) => !src.endsWith(".map"),
           });
         }
 
+        // macOS and Linux bundle server + web inside app.asar rather than a separate server.asar.
+        if (!installation.serverAsarPath) {
+          applyServerAndClientOverlay(stageDir, t3codeRoot, patchManifest);
+        }
+
         const runtimeDir = path.join(stageDir, "t3pro-runtime");
         copyInjectedAssets(runtimeDir);
-
-        const pkgJsonPath = path.join(stageDir, "package.json");
-        let mainDir = path.join(stageDir, "dist-electron");
-        let mainFile: string | null = null;
-        if (fs.existsSync(pkgJsonPath)) {
-          const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
-            main?: string;
-          };
-          if (pkgJson.main) {
-            mainFile = path.join(stageDir, pkgJson.main);
-            mainDir = path.dirname(mainFile);
-          }
-        }
 
         fs.mkdirSync(mainDir, { recursive: true });
         const relRuntimeFromMain = path.relative(mainDir, runtimeDir);
@@ -709,32 +1017,13 @@ export async function installPatch(
           }
         }
 
-        const candidateHtmls = [
-          path.join(stageDir, "dist", "index.html"),
-          path.join(stageDir, "apps", "web", "dist", "index.html"),
-          path.join(stageDir, "index.html"),
-        ];
-        for (const htmlPath of candidateHtmls) {
-          if (fs.existsSync(htmlPath)) {
-            const relRuntime = path
-              .relative(path.dirname(htmlPath), runtimeDir)
-              .replace(/\\/g, "/");
-            const prefix = relRuntime.startsWith(".") ? relRuntime : `./${relRuntime}`;
-            const updatedHtml = injectHtml(
-              fs.readFileSync(htmlPath, "utf8"),
-              buildInjectedWebSnippet(prefix),
-            );
-            fs.writeFileSync(htmlPath, updatedHtml, "utf8");
-          }
-        }
-
         onProgress?.(85, "Repacking app.asar");
-        await createPackageWithOptions(stageDir, installation.appAsarPath, {
-          unpack: "*.{node,exe,dll,dylib,so}",
-        });
+        const appUnpackPattern = getAsarUnpackPattern(stageDir, origAppUnpackedPaths);
+        await packAsarAtomically(stageDir, installation.appAsarPath, appUnpackPattern);
       } finally {
         fs.rmSync(stageDir, { recursive: true, force: true });
       }
+      refreshMacSignatureIfNeeded(installation);
     } else if (installation.kind === "web-dist" && installation.webIndexPath) {
       const indexBackupPath = path.join(backupDir, "index.html.bak");
       if (!fs.existsSync(indexBackupPath)) {
@@ -761,14 +1050,21 @@ export async function installPatch(
       backupDir,
     };
     fs.writeFileSync(path.join(backupDir, MARKER_FILENAME), `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+    fixOwnership(config.get<string>("paths.homeDir"));
     onProgress?.(100, "T3 Pro patch applied");
     log.info("T3 Pro patch installed successfully", { rootDir: installation.rootDir, version });
     return marker;
   } catch (error) {
     if (DEBUG) log.debug("Install patch error", { error: String(error) });
-    if (error instanceof BadRequestError) throw error;
+    if (error instanceof AppError) throw error;
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
+    if (code === "EACCES" || (code === "EPERM" && os.platform() !== "win32")) {
+      throw new ForbiddenError(
+        `Permission denied writing to ${installation.resourcesDir}. Re-run with elevated permissions (sudo) or fix directory ownership.`,
+        "PATCH_PERM",
+      );
+    }
+    if (code === "EBUSY" || code === "EPERM") {
       throw new ConflictError(
         "T3 Code is currently running and locking app.asar. Close T3 Code completely, then re-run install.",
         "PATCH_LOCKED",
@@ -776,60 +1072,6 @@ export async function installPatch(
       );
     }
     throw new InternalError("Failed to install T3 Pro patch", "PATCH_002", error);
-  }
-}
-
-async function tryDownloadOfficialAsars(
-  appAsarPath: string,
-  serverAsarPath?: string,
-): Promise<boolean> {
-  try {
-    const tmpStage = fs.mkdtempSync(path.join(os.tmpdir(), "t3pro-ver-"));
-    let version = "";
-    try {
-      extractAll(appAsarPath, tmpStage);
-      const pkgPath = path.join(tmpStage, "package.json");
-      if (fs.existsSync(pkgPath)) {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
-        version = pkg.version ?? "";
-      }
-    } finally {
-      fs.rmSync(tmpStage, { recursive: true, force: true });
-    }
-    if (!version) return false;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(
-      `https://api.github.com/repos/pingdotgg/t3code/releases/tags/v${version}`,
-      { headers: { "User-Agent": "t3pro-uninstaller" }, signal: controller.signal },
-    );
-    clearTimeout(timer);
-    if (!res.ok) return false;
-
-    const release = (await res.json()) as {
-      assets?: Array<{ name: string; browser_download_url: string }>;
-    };
-    const appAsset = release.assets?.find((a) => a.name === "app.asar");
-    if (!appAsset) return false;
-
-    const appRes = await fetch(appAsset.browser_download_url);
-    if (!appRes.ok) return false;
-    fs.writeFileSync(appAsarPath, Buffer.from(await appRes.arrayBuffer()));
-
-    if (serverAsarPath) {
-      const serverAsset = release.assets?.find((a) => a.name === "server.asar");
-      if (serverAsset) {
-        const srvRes = await fetch(serverAsset.browser_download_url);
-        if (srvRes.ok) {
-          fs.writeFileSync(serverAsarPath, Buffer.from(await srvRes.arrayBuffer()));
-        }
-      }
-    }
-    log.info("Restored official T3 Code ASARs from GitHub release", { version });
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -843,26 +1085,18 @@ export async function uninstallPatch(
   const indexBackupPath = path.join(backupDir, "index.html.bak");
 
   if (installation.kind === "desktop-asar" && installation.appAsarPath) {
-    const restoredFromGithub = await tryDownloadOfficialAsars(
-      installation.appAsarPath,
-      installation.serverAsarPath,
-    );
-    if (!restoredFromGithub) {
+    const currentlyPatched = isAsarPatched(installation.appAsarPath);
+    if (!currentlyPatched && fs.existsSync(installation.appAsarPath)) {
+      log.warn("app.asar is already unpatched (likely updated by T3 Code); skipping restore to avoid downgrade");
+    } else {
       if (!fs.existsSync(appBackupPath)) {
         throw new NotFoundError("No app.asar backup found to restore", "UNINSTALL_001");
       }
-      fs.copyFileSync(appBackupPath, installation.appAsarPath);
-      const backupUnpackedDir = `${appBackupPath}.unpacked`;
-      if (fs.existsSync(backupUnpackedDir)) {
-        fs.cpSync(backupUnpackedDir, `${installation.appAsarPath}.unpacked`, { recursive: true });
-      }
+      restoreAsarAtomically(appBackupPath, installation.appAsarPath);
       if (installation.serverAsarPath && fs.existsSync(serverBackupPath)) {
-        fs.copyFileSync(serverBackupPath, installation.serverAsarPath);
-        const backupServerUnpacked = `${serverBackupPath}.unpacked`;
-        if (fs.existsSync(backupServerUnpacked)) {
-          fs.cpSync(backupServerUnpacked, `${installation.serverAsarPath}.unpacked`, { recursive: true });
-        }
+        restoreAsarAtomically(serverBackupPath, installation.serverAsarPath);
       }
+      refreshMacSignatureIfNeeded(installation);
     }
   } else if (installation.kind === "web-dist" && installation.webIndexPath) {
     if (fs.existsSync(indexBackupPath)) {
@@ -885,6 +1119,7 @@ export async function uninstallPatch(
     fs.rmSync(homeDir, { recursive: true, force: true });
     log.info("Uninstalled T3 Pro and removed saved config/plugins", { homeDir });
   } else {
+    fixOwnership(config.get<string>("paths.homeDir"));
     log.info("Uninstalled T3 Pro patches while preserving saved config/plugins");
   }
 }
