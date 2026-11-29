@@ -1,0 +1,93 @@
+name: Bug / Crash Report
+description: Report a reproducible bug in T3 Pro installer, patcher, Code Mode, or plugin runtime.
+labels: ["bug"]
+title: "[Bug]: "
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please complete all required fields so maintainers can reproduce your issue quickly.
+        If this is an install question or plugin help request, use **GitHub Discussions** instead.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System & Install Method
+      options:
+        - Windows (installer .exe)
+        - macOS (.app bundle)
+        - Linux (.deb package)
+        - Linux (AUR /opt/t3code-bin)
+        - Linux (Extracted AppImage)
+        - Web Dist / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: T3 Pro Channel
+      options:
+        - main (latest)
+        - dev (dev-latest)
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: t3code-version
+    attributes:
+      label: T3 Code Version
+      placeholder: "e.g. 0.1.13 (Beta)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug or unexpected behavior clearly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Run ...
+        2. Open ...
+        3. Click ...
+        4. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Console Output
+      description: Paste relevant lines from `~/.t3pro/logs/debug/latest.log` or Electron DevTools (`Ctrl+Shift+I` / `Cmd+Option+I`).
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I searched existing issues and this has not been reported yet.
+          required: true
+        - label: I closed T3 Code completely before running the installer/uninstaller.
+          required: true
+        - label: I installed T3 Pro via an official release or from source in this repo.
+          required: true

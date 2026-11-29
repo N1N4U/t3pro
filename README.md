@@ -1,7 +1,3 @@
-<p align="center">
-  <!-- Add your T3 Pro icon here, e.g. <img src="./assets/icon.png" width="72" alt="T3 Pro Icon" /> -->
-</p>
-
 <h1 align="center">T3 Pro</h1>
 
 ---
@@ -102,6 +98,23 @@ irm https://raw.githubusercontent.com/N1N4U/t3pro/main/uninstall.ps1 | iex
 ```bash
 curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/main/uninstall.sh | bash
 ```
+
+---
+
+## Troubleshooting
+
+- **Linux `.AppImage`:** AppImages are read-only SquashFS files. Extract first (`./T3-Code.AppImage --appimage-extract`) and pass `--path squashfs-root`, or use the `.deb` / AUR (`t3code-bin`) package.
+- **Linux permissions (`EACCES`):** System installs in `/opt/...` or `/usr/...` require `sudo` for patching (`sudo bash install.sh`). T3 Pro preserves user ownership on `~/.t3pro/`.
+- **After a T3 Code update:** If T3 Code auto-updates over `app.asar`, `t3pro status` reports `NOT patched`; re-run the installer to re-apply T3 Pro.
+- **Logs:** Debug and patcher logs are written to `~/.t3pro/logs/debug/latest.log`.
+
+---
+
+## Contributing & Community
+
+- [Contributing Guide](./CONTRIBUTING.md)
+- [Security Policy](./SECURITY.md)
+- [Code of Conduct](./CODE_OF_CONDUCT.md)
 
 ---
 

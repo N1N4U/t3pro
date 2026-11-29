@@ -1,0 +1,53 @@
+name: Feature Request
+description: Propose a new core feature, patcher improvement, or SDK capability for T3 Pro.
+labels: ["enhancement"]
+title: "[Feature]: "
+
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Core Patcher / Installer
+        - Code Mode
+        - Plugin SDK / Runtime
+        - Notifications & UI
+        - CI / Packaging
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What problem does this solve, and who benefits from it?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior or API you'd like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / Notes
+      description: Can this already be implemented as a standalone plugin using `sdk/`?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Request Agreement
+      options:
+        - label: I searched existing issues and this has not been requested yet.
+          required: true
+        - label: This belongs in core T3 Pro rather than a standalone community plugin.
+          required: true
