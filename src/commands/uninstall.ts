@@ -17,11 +17,11 @@ export async function runUninstallCommand(args: string[]): Promise<void> {
   await uninstallPatch(installation, { keepConfig });
   renderProgress(100, "Uninstall complete");
 
-  process.stdout.write("\n");
+  process.stdout.write("  ------------------------------------------------------------\n");
   printSuccess("Restored original T3 Code");
   printDetail("Target:", installation.rootDir);
   printDetail("Config:", keepConfig ? "Kept in ~/.t3pro/" : "Purged ~/.t3pro/");
-  process.stdout.write("\n");
+  process.stdout.write("  ------------------------------------------------------------\n\n");
 
   if (DEBUG) {
     log.debug("Uninstall command finished", { keepConfig });

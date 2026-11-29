@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - dev
 
 permissions:
   contents: write
@@ -40,11 +41,16 @@ jobs:
         env:
           pnpm_config_manage_package_manager_versions: "false"
         run: |
+          RELEASE_TAG="latest"
+          if [ "${{ github.ref_name }}" = "dev" ]; then
+            RELEASE_TAG="dev-latest"
+          fi
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           TARGET_COMMIT=$(cat patches/t3code-commit.txt)
           PATCH_HASH=$(sha256sum patches/t3code.patch | cut -c1-10)
           DIST_ASSET="t3code-dist-${TARGET_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
           echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
-          CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/${DIST_ASSET}"
+          CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/${DIST_ASSET}"
           if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
             echo "Reusing cached ${DIST_ASSET}"
           else
@@ -76,21 +82,23 @@ jobs:
           node -e '
             const pkg = require("./package.json");
             const fs = require("fs");
+            const tag = "${{ steps.t3code_dist.outputs.release_tag }}";
             fs.writeFileSync("latest.json", JSON.stringify({
               version: pkg.version,
+              channel: tag === "dev-latest" ? "dev" : "stable",
               publishedAt: new Date().toISOString(),
-              bundleZipUrl: "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip",
-              bundleTarUrl: "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.tar.gz"
+              bundleZipUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.zip`,
+              bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.tar.gz`
             }, null, 2));
           '
 
-      - name: Publish rolling latest release
+      - name: Publish rolling release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: T3 Pro
-          prerelease: false
-          make_latest: true
+          tag_name: ${{ steps.t3code_dist.outputs.release_tag }}
+          name: ${{ github.ref_name == 'dev' && 'T3 Pro (Dev)' || 'T3 Pro' }}
+          prerelease: ${{ github.ref_name == 'dev' }}
+          make_latest: ${{ github.ref_name == 'main' }}
           files: |
             latest.json
             t3pro-bundle.tar.gz

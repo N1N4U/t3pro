@@ -543,6 +543,7 @@ function renderProSettingsBody(tab: ProTab): string {
                         <button type="button" class="t3pro-icon-btn ${capturingPluginKeybindId === plugin.id ? "is-capturing" : ""}" data-t3pro-plugin-keybind="${plugin.id}">
                           ${KEY_ICON_SVG}<span>${capturingPluginKeybindId === plugin.id ? "Press keys..." : plugin.keybind ? plugin.keybind : "Keybind"}</span>
                         </button>
+                        ${!plugin.enabled ? `<button type="button" class="t3pro-icon-btn t3pro-btn-danger" data-t3pro-plugin-delete="${plugin.id}" title="Delete plugin"><span>Delete</span></button>` : ""}
                       </div>
                       ${renderSwitch(`plugin:${plugin.id}`, plugin.enabled)}
                     </div>
@@ -1334,6 +1335,26 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     btn.addEventListener("click", () => {
       const id = btn.dataset.t3proPluginInfo;
       if (id) openPluginInfoModal(id);
+    });
+  });
+
+  panel.querySelectorAll<HTMLButtonElement>("[data-t3pro-plugin-delete]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.t3proPluginDelete;
+      if (!id) return;
+      btn.disabled = true;
+      void invokeMain<UiNode[]>("t3pro:plugins:delete", { pluginId: id })
+        .then((bundles) => {
+          const remaining = loadPlugins().filter((p) => p.id !== id);
+          savePlugins(remaining);
+          if (Array.isArray(bundles)) applyPluginBundles(bundles);
+          else rerenderActiveProPanel();
+          showSdkToast(`Deleted plugin "${id}"`);
+        })
+        .catch((err) => {
+          btn.disabled = false;
+          showSdkToast(`Delete failed: ${String(err)}`);
+        });
     });
   });
 

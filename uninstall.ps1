@@ -1,11 +1,12 @@
 $ErrorActionPreference = "Stop"
 
+$esc = [char]27
 Write-Host ""
-Write-Host "  T3 Pro Uninstaller" -ForegroundColor White
-Write-Host "  Unofficial Mod for T3 Code" -ForegroundColor DarkGray
+Write-Host "  $esc[1mT3 Pro Uninstaller$esc[0m" -ForegroundColor White
+Write-Host "  $esc[2mUnofficial Mod for T3 Code$esc[0m" -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "  [IMPORTANT] Disclaimer" -ForegroundColor Yellow
-Write-Host "  Not affiliated with or endorsed by T3 Tools, Inc." -ForegroundColor DarkYellow
+Write-Host "  $esc[1m[IMPORTANT] Disclaimer$esc[0m" -ForegroundColor Yellow
+Write-Host "  $esc[2mNot affiliated with or endorsed by T3 Tools, Inc.$esc[0m" -ForegroundColor DarkYellow
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host ""
 

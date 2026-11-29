@@ -11,13 +11,14 @@ function Show-StepBar([int]$Percent, [string]$Label) {
   Write-Host -NoNewline ("] {0,3}%  {1}" -f $Percent, $padded)
 }
 
+$esc = [char]27
 Write-Host ""
-Write-Host "  T3 Pro Installer" -ForegroundColor White
-Write-Host "  Unofficial Mod for T3 Code" -ForegroundColor DarkGray
+Write-Host "  $esc[1mT3 Pro Installer$esc[0m" -ForegroundColor White
+Write-Host "  $esc[2mUnofficial Mod for T3 Code$esc[0m" -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "  [IMPORTANT] Disclaimer" -ForegroundColor Yellow
-Write-Host "  Not affiliated with or endorsed by T3 Tools, Inc." -ForegroundColor DarkYellow
-Write-Host "  All T3 Code trademarks and brand assets belong to T3 Tools, Inc." -ForegroundColor DarkGray
+Write-Host "  $esc[1m[IMPORTANT] Disclaimer$esc[0m" -ForegroundColor Yellow
+Write-Host "  $esc[2mNot affiliated with or endorsed by T3 Tools, Inc.$esc[0m" -ForegroundColor DarkYellow
+Write-Host "  $esc[2mAll T3 Code trademarks and brand assets belong to T3 Tools, Inc.$esc[0m" -ForegroundColor DarkGray
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host ""
 
@@ -30,11 +31,13 @@ $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $SourceDir = $ScriptDir
 
 if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
+  $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
+  $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
   $RepoUrl = if ($env:T3PRO_REPO_URL) { $env:T3PRO_REPO_URL } else { "https://github.com/N1N4U/t3pro.git" }
-  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip"
+  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/$ReleaseTag/t3pro-bundle.zip"
   $SourceDir = Join-Path $HOME ".t3pro\source"
   $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
-  Show-StepBar 15 "Downloading T3 Pro release bundle..."
+  Show-StepBar 15 "Downloading T3 Pro ($Channel) release bundle..."
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
     if (Test-Path $SourceDir) { Remove-Item $SourceDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -42,11 +45,13 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
     Expand-Archive -Path $ZipPath -DestinationPath $SourceDir -Force
     Remove-Item $ZipPath -Force -ErrorAction SilentlyContinue
   } catch {
-    Show-StepBar 15 "Cloning T3 Pro from GitHub..."
+    Show-StepBar 15 "Cloning T3 Pro ($Channel) from GitHub..."
     if (Test-Path (Join-Path $SourceDir ".git")) {
-      git -C $SourceDir pull --ff-only | Out-Null
+      git -C $SourceDir fetch origin $Channel --depth 1 | Out-Null
+      git -C $SourceDir checkout $Channel | Out-Null
+      git -C $SourceDir pull --ff-only origin $Channel | Out-Null
     } else {
-      git clone --depth 1 $RepoUrl $SourceDir | Out-Null
+      git clone --depth 1 --branch $Channel $RepoUrl $SourceDir | Out-Null
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }

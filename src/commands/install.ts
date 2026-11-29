@@ -22,13 +22,13 @@ export async function runInstallCommand(args: string[]): Promise<void> {
     renderProgress(pct, label);
   });
 
-  process.stdout.write("\n");
+  process.stdout.write("  ------------------------------------------------------------\n");
   printSuccess(`T3 Pro v${marker.t3proVersion} installed successfully`);
   printDetail("Target:", installation.rootDir);
   printDetail("Mode:", installation.kind);
   printDetail("Components:", installation.serverAsarPath ? "app.asar, server.asar" : "app.asar");
   printDetail("Backup:", marker.backupDir);
-  process.stdout.write("\n");
+  process.stdout.write("  ------------------------------------------------------------\n\n");
 
   log.info("T3 Pro installed", {
     target: installation.rootDir,

@@ -37,6 +37,19 @@ irm https://raw.githubusercontent.com/N1N4U/t3pro/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/main/install.sh | bash
 ```
 
+### Dev Channel (Pre-release Testing)
+New features and fixes are tested on the `dev` branch (`dev-latest` pre-release) before merging into `main`:
+
+```powershell
+# Windows (PowerShell)
+$env:T3PRO_CHANNEL = "dev"; irm https://raw.githubusercontent.com/N1N4U/t3pro/dev/install.ps1 | iex
+```
+
+```bash
+# macOS / Linux (Bash)
+T3PRO_CHANNEL=dev curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/dev/install.sh | bash
+```
+
 ---
 
 ## Features

@@ -347,6 +347,26 @@ try {
     return rec;
   }
 
+  async function deletePlugin(pluginId) {
+    const rec = pluginRecords.get(pluginId);
+    if (rec && rec.active) {
+      await unloadPlugin(pluginId);
+    }
+    const targetDir = rec ? rec.dir : path.join(pluginsDir, pluginId);
+    if (fs.existsSync(targetDir)) {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+    pluginRecords.delete(pluginId);
+    const all = readUserSettings();
+    if (all.plugins && all.plugins.enabled && Object.prototype.hasOwnProperty.call(all.plugins.enabled, pluginId)) {
+      delete all.plugins.enabled[pluginId];
+      writeUserSettings(all);
+    }
+    scanPlugins();
+    broadcastToRenderers("t3pro:plugins:updated", getRendererBundles());
+    return getRendererBundles();
+  }
+
   function scanPlugins() {
     const all = readUserSettings();
     const safeMode = Boolean(all.core && all.core.safeMode);
@@ -419,6 +439,10 @@ try {
       if (!p || typeof p.pluginId !== "string") return null;
       await togglePlugin(p.pluginId, Boolean(p.enabled));
       return getRendererBundles();
+    });
+    electron.ipcMain.handle("t3pro:plugins:delete", async (_e, p) => {
+      if (!p || typeof p.pluginId !== "string") return null;
+      return deletePlugin(p.pluginId);
     });
     electron.ipcMain.handle("t3pro:plugins:setSetting", (_e, p) => {
       if (!p || typeof p.pluginId !== "string" || typeof p.key !== "string") return false;
