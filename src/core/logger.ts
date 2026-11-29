@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import pino from "pino";
 import { config } from "./config.js";
+import { fixOwnership } from "./ownership.js";
 
 const DEBUG = false;
 
@@ -16,28 +16,25 @@ export interface LogEntry {
 const LOG_BUFFER_LIMIT = 500;
 const logBuffer: LogEntry[] = [];
 const listeners = new Set<(entry: LogEntry) => void>();
+let debugStream: fs.WriteStream | null = null;
 
-function ensureDebugLogStream(): pino.DestinationStream {
-  const projectRoot = config.get<string>("paths.projectRoot", process.cwd());
-  const debugDir = path.join(projectRoot, "logs", "debug");
-  fs.mkdirSync(debugDir, { recursive: true });
-  const debugFile = path.join(debugDir, "latest.log");
-  return pino.destination({ dest: debugFile, sync: false });
+function getDebugStream(): fs.WriteStream | null {
+  if (debugStream) return debugStream;
+  try {
+    const homeDir = config.get<string>("paths.homeDir", process.cwd());
+    const logsDir = path.join(homeDir, "logs");
+    const debugDir = path.join(logsDir, "debug");
+    fs.mkdirSync(debugDir, { recursive: true });
+    debugStream = fs.createWriteStream(path.join(debugDir, "latest.log"), { flags: "a" });
+    debugStream.on("error", () => {});
+    fixOwnership(logsDir);
+    return debugStream;
+  } catch {
+    return null;
+  }
 }
 
 const isDebugEnabled = Boolean(DEBUG || config.get<boolean>("core.debug", false));
-
-const streams: pino.StreamEntry[] = [
-  { level: "debug", stream: ensureDebugLogStream() },
-];
-
-const rootPino = pino(
-  {
-    name: "t3pro",
-    level: isDebugEnabled ? "debug" : "info",
-  },
-  pino.multistream(streams),
-);
 
 function record(level: LogEntry["level"], source: string, message: string, meta?: Record<string, unknown>): void {
   const entry: LogEntry = {
@@ -54,7 +51,11 @@ function record(level: LogEntry["level"], source: string, message: string, meta?
   for (const listener of listeners) {
     listener(entry);
   }
-  rootPino[level]({ source, ...(meta ?? {}) }, message);
+  if (level === "debug" && !isDebugEnabled) return;
+  const stream = getDebugStream();
+  if (stream && stream.writable) {
+    stream.write(`${JSON.stringify({ name: "t3pro", ...entry })}\n`);
+  }
 }
 
 export function createLogger(source: string) {

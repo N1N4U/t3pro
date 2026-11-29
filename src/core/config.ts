@@ -1,15 +1,18 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BadRequestError, InternalError } from "../shared/errors/AppError.js";
+import { fixOwnership, resolveUserHomeDir } from "./ownership.js";
 
 const DEBUG = false;
 
 type ConfigStore = Record<string, unknown>;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
+const PROJECT_ROOT =
+  path.basename(__dirname) === "dist"
+    ? path.resolve(__dirname, "..")
+    : path.resolve(__dirname, "..", "..");
 const DEFAULT_SETTINGS_PATH = path.join(PROJECT_ROOT, "settings.json");
 
 function loadDotEnv(envPath: string): Record<string, string> {
@@ -65,7 +68,7 @@ class ConfigService {
 
       const dotEnv = loadDotEnv(path.join(PROJECT_ROOT, ".env"));
       const envHome = process.env.T3PRO_HOME ?? dotEnv.T3PRO_HOME;
-      const homeDir = envHome && envHome.length > 0 ? envHome : path.join(os.homedir(), ".t3pro");
+      const homeDir = envHome && envHome.length > 0 ? envHome : path.join(resolveUserHomeDir(), ".t3pro");
       const userSettingsPath = path.join(homeDir, "settings.json");
 
       const userRaw = fs.existsSync(userSettingsPath)
@@ -135,6 +138,7 @@ class ConfigService {
       : {};
     const next = deepMerge(existing, patch);
     fs.writeFileSync(userSettingsPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    fixOwnership(homeDir);
     this.reload();
   }
 }
