@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPackage, createPackageWithOptions, listPackage } from "@electron/asar";
+import { createPackage, createPackageWithOptions, listPackage, uncache } from "@electron/asar";
 import { afterEach, describe, expect, it } from "vitest";
 import { config } from "../core/config.js";
 import {
@@ -21,6 +21,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
 
 const tempDirs: string[] = [];
+
+function hasAsarEntry(entries: readonly string[], suffix: string): boolean {
+  return entries.some((entry) => entry.replace(/\\/g, "/").endsWith(suffix));
+}
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -176,17 +180,17 @@ describe("ASAR Patcher install & two-mode uninstall", () => {
     await installPatch(installation);
 
     const entries = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(entries.some((e) => e.endsWith("/apps/desktop/dist-electron/t3pro-bootstrap.cjs"))).toBe(true);
-    expect(entries.some((e) => e.endsWith("/apps/server/dist/ws-new.mjs"))).toBe(true);
-    expect(entries.some((e) => e.endsWith("/apps/server/dist/ws-old.mjs"))).toBe(false);
-    expect(entries.some((e) => e.endsWith("/apps/server/dist/client/assets/new-chunk.js"))).toBe(true);
-    expect(entries.some((e) => e.endsWith("/apps/server/dist/client/assets/old-chunk.js"))).toBe(false);
-    expect(entries.some((e) => e.endsWith("/apps/server/dist/client/assets/docx_edit_bg-123.wasm"))).toBe(true);
+    expect(hasAsarEntry(entries, "/apps/desktop/dist-electron/t3pro-bootstrap.cjs")).toBe(true);
+    expect(hasAsarEntry(entries, "/apps/server/dist/ws-new.mjs")).toBe(true);
+    expect(hasAsarEntry(entries, "/apps/server/dist/ws-old.mjs")).toBe(false);
+    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/new-chunk.js")).toBe(true);
+    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/old-chunk.js")).toBe(false);
+    expect(hasAsarEntry(entries, "/apps/server/dist/client/assets/docx_edit_bg-123.wasm")).toBe(true);
 
     await uninstallPatch(installation, { keepConfig: true });
     const restored = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(restored.some((e) => e.endsWith("/apps/server/dist/ws-old.mjs"))).toBe(true);
-    expect(restored.some((e) => e.endsWith("/apps/server/dist/ws-new.mjs"))).toBe(false);
+    expect(hasAsarEntry(restored, "/apps/server/dist/ws-old.mjs")).toBe(true);
+    expect(hasAsarEntry(restored, "/apps/server/dist/ws-new.mjs")).toBe(false);
   });
 
   it("detects Linux .deb / AUR layouts and gives clear error for AppImage files", () => {
@@ -256,6 +260,7 @@ describe("ASAR Patcher install & two-mode uninstall", () => {
     fs.writeFileSync(path.join(updatedSrc, "dist-electron", "boot.cjs"), "// v2 boot\n");
     fs.writeFileSync(path.join(updatedSrc, "dist-electron", "v2-marker.txt"), "v2");
     await createPackage(updatedSrc, path.join(resourcesDir, "app.asar"));
+    uncache(path.join(resourcesDir, "app.asar"));
 
     const statusAfterUpdate = await getPatchStatus(installation);
     expect(statusAfterUpdate.patched).toBe(false);
@@ -263,7 +268,7 @@ describe("ASAR Patcher install & two-mode uninstall", () => {
     // Uninstalling after an external update must not downgrade app.asar to the old backup
     await uninstallPatch(installation, { keepConfig: true });
     const postUninstallEntries = listPackage(path.join(resourcesDir, "app.asar"), { isPack: false });
-    expect(postUninstallEntries.some((e) => e.endsWith("/dist-electron/v2-marker.txt"))).toBe(true);
+    expect(hasAsarEntry(postUninstallEntries, "/dist-electron/v2-marker.txt")).toBe(true);
   });
 });
 
