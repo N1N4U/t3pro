@@ -9,26 +9,34 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "pnpm"
 
       - name: Install T3 Pro dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Validate shell scripts & plugin manifests
+        run: bash -n install.sh && bash -n uninstall.sh && pnpm run validate:plugins
 
       - name: Build T3 Pro
         run: pnpm run build
@@ -46,11 +54,11 @@ jobs:
             RELEASE_TAG="dev-latest"
           fi
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          TARGET_COMMIT=$(cat patches/t3code-commit.txt)
+          TARGET_COMMIT=$(tr -d '[:space:]' < patches/t3code-commit.txt)
           PATCH_HASH=$(sha256sum patches/t3code.patch | cut -c1-10)
           DIST_ASSET="t3code-delta-${TARGET_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
           echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
-          CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/${DIST_ASSET}"
+          CACHE_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${DIST_ASSET}"
           if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
             echo "Reusing cached ${DIST_ASSET}"
           else
@@ -72,7 +80,9 @@ jobs:
             tar -czf "$DIST_ASSET" -C t3code-dist-stage .
           fi
 
-      - name: Package release bundle
+      - name: Package release bundle & checksums
+        env:
+          GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p release-stage
           cp -r dist package.json settings.json sdk plugins release-stage/
@@ -81,17 +91,23 @@ jobs:
           tar -czf t3pro-bundle.tar.gz -C release-stage .
           (cd release-stage && zip -r ../t3pro-bundle.zip .)
           node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
             const pkg = require("./package.json");
-            const fs = require("fs");
             const tag = "${{ steps.t3code_dist.outputs.release_tag }}";
+            const repo = process.env.GH_REPO;
+            const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
             fs.writeFileSync("latest.json", JSON.stringify({
               version: pkg.version,
               channel: tag === "dev-latest" ? "dev" : "stable",
               publishedAt: new Date().toISOString(),
-              bundleZipUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.zip`,
-              bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.tar.gz`
+              bundleZipUrl: `https://github.com/${repo}/releases/download/${tag}/t3pro-bundle.zip`,
+              bundleTarUrl: `https://github.com/${repo}/releases/download/${tag}/t3pro-bundle.tar.gz`,
+              bundleZipSha256: sha256("t3pro-bundle.zip"),
+              bundleTarSha256: sha256("t3pro-bundle.tar.gz")
             }, null, 2));
           '
+          sha256sum latest.json t3pro-bundle.tar.gz t3pro-bundle.zip "${{ steps.t3code_dist.outputs.dist_asset }}" > SHA256SUMS.txt
 
       - name: Prune old t3code-dist assets from release
         env:
@@ -111,7 +127,7 @@ jobs:
           done
 
       - name: Publish rolling release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.t3code_dist.outputs.release_tag }}
           name: ${{ github.ref_name == 'dev' && 'T3 Pro (Dev)' || 'T3 Pro' }}
@@ -119,6 +135,7 @@ jobs:
           make_latest: ${{ github.ref_name == 'main' }}
           files: |
             latest.json
+            SHA256SUMS.txt
             t3pro-bundle.tar.gz
             t3pro-bundle.zip
             ${{ steps.t3code_dist.outputs.dist_asset }}
