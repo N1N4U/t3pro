@@ -444,6 +444,17 @@ try {
       }
       return false;
     });
+    electron.ipcMain.handle("t3pro:checkUpdates", async () => {
+      try {
+        const res = await fetch("https://github.com/N1N4U/t3pro/releases/download/latest/latest.json", {
+          headers: { "User-Agent": "t3pro-updater" },
+        });
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    });
     electron.ipcMain.handle("t3pro:plugins:readReadme", async (_e, p) => {
       if (!p || typeof p.pluginId !== "string") return "";
       const installedReadme = path.join(pluginsDir, p.pluginId, "README.md");

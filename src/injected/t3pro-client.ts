@@ -1905,13 +1905,8 @@ function initT3ProClient(): void {
 
   const checkT3ProUpdates = async () => {
     try {
-      const res = await fetch(
-        "https://github.com/N1N4U/t3pro/releases/download/latest/latest.json",
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as { version?: string };
-      if (data.version && data.version !== api.version) {
+      const data = await invokeMain<{ version?: string } | null>("t3pro:checkUpdates");
+      if (data?.version && data.version !== api.version) {
         window.dispatchEvent(
           new CustomEvent("t3pro:updateAvailable", {
             detail: { version: data.version },

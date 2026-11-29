@@ -430,7 +430,7 @@ index d8a748b879..11b79ab908 100644
    };
  }
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index bca4f3563d..60d64a1f8b 100644
+index bca4f3563d..417f21689f 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -397,6 +397,9 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -838,7 +838,7 @@ index bca4f3563d..60d64a1f8b 100644
                />
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-@@ -4220,41 +4524,35 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4220,41 +4524,33 @@ export default function ChatView(props: ChatViewProps) {
              )}
            </ThreadFindCanvas>
          </div>
@@ -861,8 +861,6 @@ index bca4f3563d..60d64a1f8b 100644
  
        {rightPanelPresent && activeThreadRef && !embedded ? (
          <ChatRightPanel
-+          codeMode={codeMode}
-+          onCreateTempFile={createTempMarkdownFileStable}
 +          defaultWidth={
 +            typeof window !== "undefined"
 +              ? Math.round(window.innerWidth * (codeMode ? 0.5 : 0.43))
