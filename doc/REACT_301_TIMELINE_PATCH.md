@@ -73,4 +73,4 @@ In `t3code/apps/web/src/components/ChatView.tsx`:
 3. **Verify & Rebuild:**
    - Re-run `ChatView.browser.test.tsx` to confirm zero `Too many re-renders` errors.
    - Rebuild `@t3tools/web` (`vp build` in `t3code/apps/web`).
-   - Regenerate `patches/t3code.patch` (`git -C t3code diff > patches/t3code.patch`) and update `patches/t3code-commit.txt` before committing.
+   - Regenerate `patches/t3code.patch` as UTF-8 (`git -C t3code add -A; git -C t3code diff --cached --binary --output="../patches/t3code.patch"; git -C t3code reset` — never use PowerShell `>` redirection, which writes UTF-16LE) and update `patches/t3code-commit.txt` before committing.
