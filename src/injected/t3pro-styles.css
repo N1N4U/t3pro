@@ -672,7 +672,9 @@ html.t3pro-ide-active #app {
 
 .t3pro-modal {
   width: 100%;
-  max-width: 460px;
+  max-width: 720px;
+  max-height: min(85vh, 720px);
+  overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
   background: var(--popover, #111114);
@@ -682,6 +684,22 @@ html.t3pro-ide-active #app {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.t3pro-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.t3pro-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 8px;
 }
 
 .t3pro-modal-head {

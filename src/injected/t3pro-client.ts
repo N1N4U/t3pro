@@ -1086,6 +1086,12 @@ function openPluginSettingsModal(pluginId: string): void {
   backdrop.id = "t3pro-modal-root";
   backdrop.className = "t3pro-modal-backdrop";
 
+  const formatSettingLabel = (key: string) =>
+    key
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
   const schemaEntry = pluginSettingsSchemas.get(pluginId);
   const entries = Object.entries(plugin.settings);
   const rowsHtml = schemaEntry
@@ -1093,11 +1099,12 @@ function openPluginSettingsModal(pluginId: string): void {
     : entries.length > 0
       ? entries
           .map(([k, v]) => {
+            const label = formatSettingLabel(k);
             if (typeof v === "boolean") {
-              return renderNativeSettingsRow(k, "", renderSwitch(`pset:${k}`, v));
+              return renderNativeSettingsRow(label, "", renderSwitch(`pset:${k}`, v));
             }
             return renderNativeSettingsRow(
-              k,
+              label,
               "",
               `<input type="text" class="t3pro-native-input" style="max-width: 180px;" data-t3pro-pset-input="${k}" value="${String(v).replace(/"/g, "&quot;")}" />`,
             );
@@ -1112,16 +1119,18 @@ function openPluginSettingsModal(pluginId: string): void {
         <button type="button" class="t3pro-icon-btn" data-t3pro-modal-close>✕</button>
       </div>
       <p class="t3pro-settings-row-desc">${plugin.description}</p>
-      <div class="t3pro-settings-group">${rowsHtml}</div>
-      <div class="t3pro-settings-group">
-        ${renderNativeSettingsRow(
-          "Settings Keybind",
-          "Multi-key shortcut to open this plugin's settings dialog.",
-          `<div style="display: flex; gap: 6px; align-items: center;">
-            <span class="t3pro-kbd">${plugin.keybind || "Unbound"}</span>
-            ${plugin.keybind ? `<button type="button" class="t3pro-icon-btn" data-t3pro-unbind-plugin>Unbind</button>` : ""}
-          </div>`,
-        )}
+      <div class="t3pro-modal-body">
+        <div class="${schemaEntry ? "t3pro-settings-group" : "t3pro-settings-group t3pro-settings-grid"}">${rowsHtml}</div>
+        <div class="t3pro-settings-group">
+          ${renderNativeSettingsRow(
+            "Settings Keybind",
+            "Multi-key shortcut to open this plugin's settings dialog.",
+            `<div style="display: flex; gap: 6px; align-items: center;">
+              <span class="t3pro-kbd">${plugin.keybind || "Unbound"}</span>
+              ${plugin.keybind ? `<button type="button" class="t3pro-icon-btn" data-t3pro-unbind-plugin>Unbind</button>` : ""}
+            </div>`,
+          )}
+        </div>
       </div>
       <div style="display: flex; justify-content: flex-end;">
         <button type="button" class="t3pro-native-btn" data-t3pro-modal-close>Done</button>
