@@ -36,12 +36,27 @@ function getCandidateDesktopPaths(): string[] {
       path.join(programFiles, "T3 Code"),
     );
   } else if (platform === "darwin") {
+    const appRoots = ["/Applications", path.join(home, "Applications")];
     candidates.push(
-      "/Applications/T3 Code (Beta).app/Contents",
-      "/Applications/T3 Code.app/Contents",
-      path.join(home, "Applications", "T3 Code (Beta).app", "Contents"),
-      path.join(home, "Applications", "T3 Code.app", "Contents"),
+      "/Applications/T3 Code (Beta).app/Contents/Resources",
+      "/Applications/T3 Code.app/Contents/Resources",
+      "/Applications/T3 Code (Alpha).app/Contents/Resources",
+      path.join(home, "Applications", "T3 Code (Beta).app", "Contents", "Resources"),
+      path.join(home, "Applications", "T3 Code.app", "Contents", "Resources"),
+      path.join(home, "Applications", "T3 Code (Alpha).app", "Contents", "Resources"),
     );
+    for (const dir of appRoots) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory() && entry.name.endsWith(".app") && /t3\s*code/i.test(entry.name)) {
+            candidates.push(path.join(dir, entry.name, "Contents", "Resources"));
+          }
+        }
+      } catch {
+        // Ignore unreadable app dirs
+      }
+    }
   } else {
     candidates.push(
       "/opt/T3 Code",
@@ -58,12 +73,18 @@ export function inspectInstallationPath(targetPath: string): T3CodeInstallation 
   const resolved = path.resolve(targetPath);
   if (!fs.existsSync(resolved)) return null;
 
-  const directResources = path.basename(resolved) === "resources" || path.basename(resolved) === "Resources"
-    ? resolved
-    : path.join(resolved, os.platform() === "darwin" && resolved.endsWith(".app") ? "Contents/Resources" : "resources");
+  const resourceCandidates =
+    path.basename(resolved) === "resources" || path.basename(resolved) === "Resources"
+      ? [resolved]
+      : resolved.endsWith(".app")
+        ? [path.join(resolved, "Contents", "Resources"), path.join(resolved, "Contents", "resources")]
+        : path.basename(resolved) === "Contents"
+          ? [path.join(resolved, "Resources"), path.join(resolved, "resources")]
+          : [path.join(resolved, "resources"), path.join(resolved, "Resources")];
 
-  const appAsar = path.join(directResources, "app.asar");
-  if (fs.existsSync(appAsar)) {
+  const directResources = resourceCandidates.find((dir) => fs.existsSync(path.join(dir, "app.asar")));
+  if (directResources) {
+    const appAsar = path.join(directResources, "app.asar");
     const serverAsar = path.join(directResources, "server.asar");
     return {
       kind: "desktop-asar",

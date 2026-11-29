@@ -16,7 +16,11 @@ show_bar() {
   local empty=$(( width - filled ))
   local bar
   bar="$(printf '%*s' "$filled" '' | tr ' ' '█')$(printf '%*s' "$empty" '' | tr ' ' '░')"
-  printf "  [${GREEN}%s${RESET}] ${GREEN}%3d%%${RESET}  %s\n" "$bar" "$pct" "$label"
+  if [ -t 1 ]; then
+    printf "\r\033[2K  [${GREEN}%s${RESET}] ${GREEN}%3d%%${RESET}  %s" "$bar" "$pct" "$label"
+  else
+    printf "  [${GREEN}%s${RESET}] ${GREEN}%3d%%${RESET}  %s\n" "$bar" "$pct" "$label"
+  fi
 }
 
 echo ""
@@ -86,7 +90,9 @@ if [ -d "src" ]; then
   npm run build --silent
 fi
 
-echo ""
+if [ -t 1 ]; then
+  printf "\r\033[2K"
+fi
 node dist/index.js install "$@"
 
 if [ "$(uname -s)" = "Darwin" ] && [ -d "/Applications/T3 Code (Beta).app" ]; then
