@@ -16,7 +16,25 @@ $SourceDir = if (Test-Path (Join-Path $ScriptDir "package.json")) { $ScriptDir }
 if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
   $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
   $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
-  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/$ReleaseTag/t3pro-bundle.zip"
+
+  $RepoArg = $null
+  for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -like "--repo=*") {
+      $RepoArg = $args[$i].Substring(7)
+    } elseif ($args[$i] -eq "--repo" -and ($i + 1 -lt $args.Count)) {
+      $RepoArg = $args[$i + 1]
+    }
+  }
+
+  $RepoSlug = if ($RepoArg) {
+    $RepoArg
+  } elseif ($env:T3PRO_REPO) {
+    $env:T3PRO_REPO
+  } else {
+    "N1N4U/t3pro"
+  }
+
+  $BundleUrl = if ($env:T3PRO_BUNDLE_URL) { $env:T3PRO_BUNDLE_URL } else { "https://github.com/$RepoSlug/releases/download/$ReleaseTag/t3pro-bundle.zip" }
   $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
@@ -24,7 +42,7 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
     Expand-Archive -Path $ZipPath -DestinationPath $SourceDir -Force
     Remove-Item $ZipPath -Force -ErrorAction SilentlyContinue
   } catch {
-    Write-Host "  [X] Could not locate or download T3 Pro uninstaller." -ForegroundColor Red
+    Write-Host "  [X] Could not locate or download T3 Pro uninstaller from $RepoSlug." -ForegroundColor Red
     exit 1
   }
 }

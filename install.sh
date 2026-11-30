@@ -63,12 +63,36 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
     RELEASE_TAG="latest"
     BRANCH="main"
   fi
-  REPO_URL="${T3PRO_REPO_URL:-https://github.com/N1N4U/t3pro.git}"
-  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/t3pro-bundle.tar.gz"
+
+  REPO_ARG=""
+  prev=""
+  for arg in "$@"; do
+    case "$arg" in
+      --repo=*) REPO_ARG="${arg#--repo=}" ;;
+      *)
+        if [ "$prev" = "--repo" ]; then
+          REPO_ARG="$arg"
+        fi
+        ;;
+    esac
+    prev="$arg"
+  done
+
+  REPO_SLUG="${REPO_ARG:-${T3PRO_REPO:-}}"
+  if [ -z "$REPO_SLUG" ] && [ -n "${T3PRO_REPO_URL:-}" ]; then
+    REPO_SLUG="$(echo "$T3PRO_REPO_URL" | sed -E 's#(git@github\.com:|https://github\.com/)([^/]+/[^/\.]+)(\.git)?#\2#' || true)"
+  fi
+  if [ -z "$REPO_SLUG" ]; then
+    REPO_SLUG="N1N4U/t3pro"
+  fi
+  export T3PRO_REPO="$REPO_SLUG"
+
+  REPO_URL="${T3PRO_REPO_URL:-https://github.com/${REPO_SLUG}.git}"
+  BUNDLE_URL="${T3PRO_BUNDLE_URL:-https://github.com/${REPO_SLUG}/releases/download/${RELEASE_TAG}/t3pro-bundle.tar.gz}"
   SOURCE_DIR="$REAL_HOME/.t3pro/source"
   TAR_PATH="$(mktemp "${TMPDIR:-/tmp}/t3pro-bundle.XXXXXX.tar.gz")"
   trap 'rm -f "${TAR_PATH:-}"' EXIT
-  show_bar 15 "Downloading T3 Pro (${BRANCH}) release bundle..."
+  show_bar 15 "Downloading T3 Pro (${BRANCH} from ${REPO_SLUG}) release bundle..."
   if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH"; then
     rm -rf "$SOURCE_DIR"
     mkdir -p "$SOURCE_DIR"

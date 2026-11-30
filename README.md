@@ -46,6 +46,19 @@ $env:T3PRO_CHANNEL = "dev"; irm https://raw.githubusercontent.com/N1N4U/t3pro/de
 T3PRO_CHANNEL=dev curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/dev/install.sh | bash
 ```
 
+### Fork or Custom Repo Installation
+Install directly from any fork with built release assets:
+
+```powershell
+# Windows (PowerShell)
+$env:T3PRO_REPO = "seasamu/t3pro"; irm https://raw.githubusercontent.com/seasamu/t3pro/main/install.ps1 | iex
+```
+
+```bash
+# macOS / Linux (Bash)
+T3PRO_REPO=seasamu/t3pro curl -fsSL https://raw.githubusercontent.com/seasamu/t3pro/main/install.sh | bash
+```
+
 ---
 
 ## Features

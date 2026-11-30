@@ -47,7 +47,23 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
   if [ "$CHANNEL" = "dev" ]; then
     RELEASE_TAG="dev-latest"
   fi
-  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/t3pro-bundle.tar.gz"
+
+  REPO_ARG=""
+  prev=""
+  for arg in "$@"; do
+    case "$arg" in
+      --repo=*) REPO_ARG="${arg#--repo=}" ;;
+      *)
+        if [ "$prev" = "--repo" ]; then
+          REPO_ARG="$arg"
+        fi
+        ;;
+    esac
+    prev="$arg"
+  done
+
+  REPO_SLUG="${REPO_ARG:-${T3PRO_REPO:-N1N4U/t3pro}}"
+  BUNDLE_URL="${T3PRO_BUNDLE_URL:-https://github.com/${REPO_SLUG}/releases/download/${RELEASE_TAG}/t3pro-bundle.tar.gz}"
   TAR_PATH="$(mktemp "${TMPDIR:-/tmp}/t3pro-bundle.XXXXXX.tar.gz")"
   trap 'rm -f "${TAR_PATH:-}"' EXIT
   if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH"; then
@@ -55,7 +71,7 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
     tar -xzf "$TAR_PATH" -C "$SOURCE_DIR"
     rm -f "$TAR_PATH"
   else
-    echo -e "  ${RED}✖ Could not locate or download T3 Pro uninstaller.${RESET}" >&2
+    echo -e "  ${RED}✖ Could not locate or download T3 Pro uninstaller from ${REPO_SLUG}.${RESET}" >&2
     exit 1
   fi
 fi
