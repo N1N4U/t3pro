@@ -37,11 +37,16 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 SOURCE_DIR="$SCRIPT_DIR"
-if [ ! -f "$SOURCE_DIR/package.json" ]; then
+is_t3pro_source() {
+  local dir="$1"
+  [ -f "$dir/package.json" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"t3pro"' "$dir/package.json" 2>/dev/null
+}
+
+if ! is_t3pro_source "$SOURCE_DIR"; then
   SOURCE_DIR="$REAL_HOME/.t3pro/source"
 fi
 
-if [ ! -f "$SOURCE_DIR/package.json" ]; then
+if ! is_t3pro_source "$SOURCE_DIR"; then
   CHANNEL="${T3PRO_CHANNEL:-main}"
   RELEASE_TAG="latest"
   if [ "$CHANNEL" = "dev" ]; then

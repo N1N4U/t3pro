@@ -30,7 +30,18 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $SourceDir = $ScriptDir
 
-if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
+function Test-IsT3ProSource([string]$Path) {
+  $pkg = Join-Path $Path "package.json"
+  if (-not (Test-Path $pkg)) { return $false }
+  try {
+    $content = Get-Content $pkg -Raw -ErrorAction SilentlyContinue
+    return ($content -match '"name"\s*:\s*"t3pro"')
+  } catch {
+    return $false
+  }
+}
+
+if (-not (Test-IsT3ProSource $SourceDir)) {
   $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
   $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
 
@@ -51,7 +62,13 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
     $match = [regex]::Match($env:T3PRO_REPO_URL, 'github\.com[:/]([^/]+/[^/\.]+?)(?:\.git)?$')
     if ($match.Success) { $match.Groups[1].Value } else { "N1N4U/t3pro" }
   } else {
-    "N1N4U/t3pro"
+    $gitOrigin = git config --get remote.origin.url 2>$null
+    if ($gitOrigin) {
+      $match = [regex]::Match($gitOrigin, 'github\.com[:/]([^/]+/[^/\.]+?)(?:\.git)?$')
+      if ($match.Success) { $match.Groups[1].Value } else { "N1N4U/t3pro" }
+    } else {
+      "N1N4U/t3pro"
+    }
   }
   $env:T3PRO_REPO = $RepoSlug
 

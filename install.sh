@@ -54,7 +54,12 @@ if [ "$(id -u)" -eq 0 ] && [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; th
   [ -n "${USER_HOME:-}" ] && REAL_HOME="$USER_HOME"
 fi
 
-if [ ! -f "$SOURCE_DIR/package.json" ]; then
+is_t3pro_source() {
+  local dir="$1"
+  [ -f "$dir/package.json" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"t3pro"' "$dir/package.json" 2>/dev/null
+}
+
+if ! is_t3pro_source "$SOURCE_DIR"; then
   CHANNEL="${T3PRO_CHANNEL:-main}"
   if [ "$CHANNEL" = "dev" ]; then
     RELEASE_TAG="dev-latest"
@@ -81,6 +86,12 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
   REPO_SLUG="${REPO_ARG:-${T3PRO_REPO:-}}"
   if [ -z "$REPO_SLUG" ] && [ -n "${T3PRO_REPO_URL:-}" ]; then
     REPO_SLUG="$(echo "$T3PRO_REPO_URL" | sed -E 's#(git@github\.com:|https://github\.com/)([^/]+/[^/\.]+)(\.git)?#\2#' || true)"
+  fi
+  if [ -z "$REPO_SLUG" ]; then
+    DETECTED_SLUG="$(git config --get remote.origin.url 2>/dev/null | sed -E 's#(git@github\.com:|https://github\.com/)([^/]+/[^/\.]+)(\.git)?#\2#' || true)"
+    if [ -n "$DETECTED_SLUG" ]; then
+      REPO_SLUG="$DETECTED_SLUG"
+    fi
   fi
   if [ -z "$REPO_SLUG" ]; then
     REPO_SLUG="N1N4U/t3pro"

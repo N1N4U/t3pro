@@ -10,10 +10,21 @@ Write-Host "  $esc[2mNot affiliated with or endorsed by T3 Tools, Inc.$esc[0m" -
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host ""
 
-$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$SourceDir = if (Test-Path (Join-Path $ScriptDir "package.json")) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
+function Test-IsT3ProSource([string]$Path) {
+  $pkg = Join-Path $Path "package.json"
+  if (-not (Test-Path $pkg)) { return $false }
+  try {
+    $content = Get-Content $pkg -Raw -ErrorAction SilentlyContinue
+    return ($content -match '"name"\s*:\s*"t3pro"')
+  } catch {
+    return $false
+  }
+}
 
-if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
+$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+$SourceDir = if (Test-IsT3ProSource $ScriptDir) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
+
+if (-not (Test-IsT3ProSource $SourceDir)) {
   $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
   $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
 
