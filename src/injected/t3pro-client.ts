@@ -837,8 +837,13 @@ function openAddPluginModal(): void {
     pushClientLog("info", "plugins", `Requested package install: ${val}`);
     void invokeMain<UiNode[]>("t3pro:plugins:installArchive", { path: val })
       .then((bundles) => {
-        if (Array.isArray(bundles)) applyPluginBundles(bundles);
-        showSdkToast("Plugin package installed");
+        if (Array.isArray(bundles) && bundles.length > 0) {
+          applyPluginBundles(bundles);
+          showSdkToast("Plugin package installed");
+        } else {
+          showSdkToast("Install failed: Invalid response from host");
+          rerenderActiveProPanel();
+        }
       })
       .catch((err) => showSdkToast(`Install failed: ${String(err)}`));
     window.dispatchEvent(new CustomEvent("t3pro:pluginInstallPackage", { detail: { path: val } }));
@@ -851,8 +856,13 @@ function openAddPluginModal(): void {
     pushClientLog("info", "plugins", `Cloning plugin repository: ${url}`);
     void invokeMain<UiNode[]>("t3pro:plugins:installGit", { url })
       .then((bundles) => {
-        if (Array.isArray(bundles)) applyPluginBundles(bundles);
-        showSdkToast("Plugin repository installed");
+        if (Array.isArray(bundles) && bundles.length > 0) {
+          applyPluginBundles(bundles);
+          showSdkToast("Plugin repository installed");
+        } else {
+          showSdkToast("Clone failed: Invalid response from host");
+          rerenderActiveProPanel();
+        }
       })
       .catch((err) => showSdkToast(`Clone failed: ${String(err)}`));
     window.dispatchEvent(new CustomEvent("t3pro:pluginCloneGit", { detail: { url } }));
@@ -1277,13 +1287,25 @@ function wireProSettingsEvents(panel: HTMLElement): void {
       btn.textContent = "Installing...";
       void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", item)
         .then((bundles) => {
-          if (Array.isArray(bundles)) applyPluginBundles(bundles);
-          showSdkToast(`Installed ${item.name}`);
+          if (Array.isArray(bundles) && bundles.length > 0) {
+            applyPluginBundles(bundles);
+            btn.disabled = true;
+            btn.textContent = "Installed";
+            btn.classList.remove("is-primary");
+            showSdkToast(`Installed ${item.name}`);
+            rerenderActiveProPanel();
+          } else {
+            btn.disabled = false;
+            btn.textContent = "Install";
+            showSdkToast(`Install failed: No response from plugin host`);
+            rerenderActiveProPanel();
+          }
         })
         .catch((err) => {
           btn.disabled = false;
           btn.textContent = "Install";
           showSdkToast(`Install failed: ${String(err)}`);
+          rerenderActiveProPanel();
         });
     });
   });
