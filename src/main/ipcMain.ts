@@ -34,6 +34,10 @@ export function getRuntimeAssets(runtimeDir: string): { js: string; css: string 
 
 export function registerIpcHandlers(electron: ElectronModule, runtimeDir: string): void {
   const { ipcMain } = electron;
+  const fetchFn =
+    electron.net && typeof electron.net.fetch === "function"
+      ? electron.net.fetch.bind(electron.net)
+      : fetch;
 
   ipcMain.on("t3pro:preload:getRenderer", (event) => {
     event.returnValue = getRuntimeAssets(runtimeDir);
@@ -114,7 +118,7 @@ export function registerIpcHandlers(electron: ElectronModule, runtimeDir: string
     }
     if (typeof p.readmeUrl === "string" && p.readmeUrl.startsWith("https://")) {
       try {
-        const res = await fetch(p.readmeUrl);
+        const res = await fetchFn(p.readmeUrl);
         if (res.ok) return await res.text();
       } catch {
         // Ignore network error
@@ -143,11 +147,12 @@ export function registerIpcHandlers(electron: ElectronModule, runtimeDir: string
       const targetFile = path.resolve(destDir, file);
       const fileRel = path.relative(destDir, targetFile);
       if (!fileRel || fileRel.startsWith("..") || path.isAbsolute(fileRel)) continue;
-      const res = await fetch(`${base}/${file}`);
-      if (res.ok) {
-        fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-        fs.writeFileSync(targetFile, await res.text(), "utf8");
+      const res = await fetchFn(`${base}/${file}`);
+      if (!res.ok) {
+        throw new Error(`Failed to download ${file} (HTTP ${res.status})`);
       }
+      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+      fs.writeFileSync(targetFile, await res.text(), "utf8");
     }
     pluginManager.scan();
     await pluginManager.loadPlugin(p.id);
@@ -171,13 +176,13 @@ export function registerIpcHandlers(electron: ElectronModule, runtimeDir: string
   ipcMain.handle("t3pro:checkUpdates", async () => {
     try {
       const repoSlug = config.get<string>("updater.repo", "N1N4U/t3pro");
-      const res = await fetch(`https://github.com/${repoSlug}/releases/download/latest/latest.json`, {
+      const res = await fetchFn(`https://github.com/${repoSlug}/releases/download/latest/latest.json`, {
         headers: { "User-Agent": "t3pro-updater" },
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { error: `HTTP ${res.status}` };
       return await res.json();
-    } catch {
-      return null;
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
     }
   });
 
