@@ -4,6 +4,9 @@
     "version": "0.1.0",
     "unofficialNotice": "Unofficial community mod for T3 Code — not affiliated with T3 Tools, Inc."
   },
+  "updater": {
+    "repo": "N1N4U/t3pro"
+  },
   "paths": {
     "homeDirName": ".t3pro",
     "t3codePath": ""

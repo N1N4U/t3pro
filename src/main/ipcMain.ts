@@ -170,7 +170,8 @@ export function registerIpcHandlers(electron: ElectronModule, runtimeDir: string
 
   ipcMain.handle("t3pro:checkUpdates", async () => {
     try {
-      const res = await fetch("https://github.com/N1N4U/t3pro/releases/download/latest/latest.json", {
+      const repoSlug = config.get<string>("updater.repo", "N1N4U/t3pro");
+      const res = await fetch(`https://github.com/${repoSlug}/releases/download/latest/latest.json`, {
         headers: { "User-Agent": "t3pro-updater" },
       });
       if (!res.ok) return null;

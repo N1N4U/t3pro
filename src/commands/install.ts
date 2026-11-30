@@ -1,3 +1,4 @@
+import { config } from "../core/config.js";
 import { createLogger } from "../core/logger.js";
 import { printDetail, printSuccess, renderProgress } from "../core/terminalUi.js";
 import { getPatchStatus, installPatch } from "../patcher/asarPatcher.js";
@@ -9,6 +10,13 @@ const log = createLogger("cmd:install");
 export async function runInstallCommand(args: string[]): Promise<void> {
   const pathIdx = args.indexOf("--path");
   const explicitPath = pathIdx !== -1 ? args[pathIdx + 1] : undefined;
+
+  const repoIdx = args.indexOf("--repo");
+  const explicitRepo = repoIdx !== -1 ? args[repoIdx + 1] : undefined;
+  const repoSlug = explicitRepo || process.env.T3PRO_REPO;
+  if (repoSlug) {
+    config.updateUserSettings({ updater: { repo: repoSlug } });
+  }
 
   renderProgress(5, "Locating T3 Code installation");
   const installation = locateT3Code(explicitPath);
@@ -30,6 +38,9 @@ export async function runInstallCommand(args: string[]): Promise<void> {
     "Components:",
     installation.kind === "desktop-asar" ? "app.asar (_app.asar redirect)" : "index.html",
   );
+  if (repoSlug) {
+    printDetail("Release Repo:", repoSlug);
+  }
   printDetail("Backup:", marker.backupDir);
   process.stdout.write("  ------------------------------------------------------------\n\n");
 

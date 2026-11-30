@@ -86,6 +86,7 @@ class ConfigService {
       const envT3Path = process.env.T3PRO_T3CODE_PATH ?? dotEnv.T3PRO_T3CODE_PATH;
       const envDebug = process.env.T3PRO_DEBUG ?? dotEnv.T3PRO_DEBUG;
       const envSafeMode = process.env.T3PRO_SAFE_MODE ?? dotEnv.T3PRO_SAFE_MODE;
+      const envRepo = process.env.T3PRO_REPO ?? dotEnv.T3PRO_REPO;
 
       merged = deepMerge(merged, {
         paths: {
@@ -95,6 +96,12 @@ class ConfigService {
           backupsDir: path.join(homeDir, "backups"),
           projectRoot: PROJECT_ROOT,
           ...(envT3Path ? { t3codePath: envT3Path } : {}),
+        },
+        updater: {
+          repo:
+            envRepo && envRepo.length > 0
+              ? envRepo
+              : ((merged.updater as Record<string, unknown> | undefined)?.repo ?? "N1N4U/t3pro"),
         },
         core: {
           ...(envDebug !== undefined ? { debug: envDebug === "true" } : {}),

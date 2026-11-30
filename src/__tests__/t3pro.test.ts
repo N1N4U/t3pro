@@ -59,6 +59,7 @@ function writeFakeUpstreamAsar(outPath: string, files: Record<string, string>): 
 
 afterEach(() => {
   delete process.env.T3PRO_HOME;
+  delete process.env.T3PRO_REPO;
   config.reload();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -89,6 +90,23 @@ describe("IDE Mode filesystemService", () => {
 
     const del = deleteEntry({ cwd: ws, relativePath: "src", recursive: true });
     expect(del.success).toBe(true);
+  });
+
+  it("resolves default updater repo and supports fork repo via env or user settings", () => {
+    const t3proHome = makeTempDir("t3pro-cfg-home-");
+    process.env.T3PRO_HOME = t3proHome;
+    config.reload();
+
+    expect(config.get<string>("updater.repo")).toBe("N1N4U/t3pro");
+
+    process.env.T3PRO_REPO = "seasamu/t3pro";
+    config.reload();
+    expect(config.get<string>("updater.repo")).toBe("seasamu/t3pro");
+
+    delete process.env.T3PRO_REPO;
+    config.reload();
+    config.updateUserSettings({ updater: { repo: "custom-fork/t3pro" } });
+    expect(config.get<string>("updater.repo")).toBe("custom-fork/t3pro");
   });
 });
 
