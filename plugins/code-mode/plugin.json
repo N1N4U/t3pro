@@ -1,0 +1,45 @@
+{
+  "id": "code-mode",
+  "name": "Code Mode (IDE Dock)",
+  "version": "1.0.0",
+  "description": "Split-pane IDE with file explorer, code editor, and integrated terminal dock for T3 Code.",
+  "author": "n1n4u",
+  "homepage": "https://github.com/N1N4U/t3pro",
+  "tags": ["Workspace", "Utilities"],
+  "entry": {
+    "server": "server.js",
+    "client": "ui.js",
+    "theme": "theme.css"
+  },
+  "permissions": [
+    "filesystem:read",
+    "filesystem:write",
+    "workspace:read",
+    "ui:mount",
+    "commands:register",
+    "threads:read"
+  ],
+  "settings": {
+    "defaultMode": {
+      "type": "select",
+      "default": "chat",
+      "label": "Default View Mode",
+      "options": ["chat", "ide"]
+    },
+    "autoSave": {
+      "type": "boolean",
+      "default": true,
+      "label": "Auto Save"
+    },
+    "editorFontSize": {
+      "type": "number",
+      "default": 13,
+      "label": "Editor Font Size (px)"
+    },
+    "tabSize": {
+      "type": "number",
+      "default": 2,
+      "label": "Tab Indentation Size"
+    }
+  }
+}

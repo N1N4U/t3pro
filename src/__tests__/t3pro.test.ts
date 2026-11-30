@@ -284,4 +284,68 @@ describe("Hot-reload PluginManager & discord-rpc test plugin", () => {
     expect(fs.existsSync(destPluginDir)).toBe(false);
     expect(manager.list().some((p) => p.manifest.id === "discord-rpc")).toBe(false);
   });
+
+  it("validates, loads, and executes filesystem RPCs via decoupled code-mode plugin", async () => {
+    const t3proHome = makeTempDir("t3pro-codemode-home-");
+    process.env.T3PRO_HOME = t3proHome;
+    config.reload();
+
+    const destPluginDir = path.join(t3proHome, "plugins", "code-mode");
+    fs.mkdirSync(destPluginDir, { recursive: true });
+    for (const file of ["plugin.json", "server.js", "ui.js", "theme.css", "README.md"]) {
+      fs.copyFileSync(
+        path.join(PROJECT_ROOT, "plugins", "code-mode", file),
+        path.join(destPluginDir, file),
+      );
+    }
+
+    const rawManifest = JSON.parse(
+      fs.readFileSync(path.join(destPluginDir, "plugin.json"), "utf8"),
+    ) as unknown;
+    const validated = validatePluginManifest(rawManifest, destPluginDir);
+    expect(validated.id).toBe("code-mode");
+    expect(validated.permissions).toContain("filesystem:read");
+    expect(validated.permissions).toContain("filesystem:write");
+
+    const manager = new PluginManager();
+    await manager.loadAllEnabled();
+    expect(manager.list().some((p) => p.manifest.id === "code-mode" && p.active)).toBe(true);
+
+    const testWorkspace = makeTempDir("t3pro-test-ws-");
+    const testFile = "src/demo.ts";
+
+    const createRes = (await manager.invokeRpc("code-mode.createFile", {
+      cwd: testWorkspace,
+      relativePath: testFile,
+      contents: "console.log('hello code mode');",
+    })) as { relativePath: string };
+    expect(createRes.relativePath).toBe(testFile);
+    expect(fs.existsSync(path.join(testWorkspace, testFile))).toBe(true);
+
+    const readRes = (await manager.invokeRpc("code-mode.readFile", {
+      cwd: testWorkspace,
+      relativePath: testFile,
+    })) as { content: string };
+    expect(readRes.content).toBe("console.log('hello code mode');");
+
+    const listRes = (await manager.invokeRpc("code-mode.listDirectory", {
+      cwd: testWorkspace,
+      relativePath: "src",
+    })) as { entries: Array<{ name: string; isFile: boolean }> };
+    expect(listRes.entries.some((e) => e.name === "demo.ts" && e.isFile)).toBe(true);
+
+    const treeRes = (await manager.invokeRpc("code-mode.getTreeMarkdown", {
+      cwd: testWorkspace,
+    })) as { markdown: string };
+    expect(treeRes.markdown).toContain("demo.ts");
+
+    const bundles = manager.getRendererBundles();
+    const codeBundle = bundles.find((b) => b.manifest.id === "code-mode");
+    expect(codeBundle?.enabled).toBe(true);
+    expect(codeBundle?.clientCode).toContain("t3pro-ide-dock");
+    expect(codeBundle?.themeCss).toContain("t3pro-ide-dock");
+
+    await manager.togglePlugin("code-mode", false);
+    expect(manager.list().find((p) => p.manifest.id === "code-mode")?.active).toBe(false);
+  });
 });

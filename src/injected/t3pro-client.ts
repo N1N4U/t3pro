@@ -1,10 +1,9 @@
 const DEBUG = false;
 
-type ViewMode = "chat" | "ide";
+type ViewMode = string;
 type ProTab =
   | "general"
   | "plugins"
-  | "ide-mode"
   | "notifications"
   | "console-log"
   | "updater"
@@ -27,11 +26,6 @@ const PRO_TABS: ReadonlyArray<{ id: ProTab; label: string; iconSvg: string }> = 
     id: "plugins",
     label: "Plugins",
     iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4 h-5 shrink-0 text-(--sidebar-icon-color)"><path d="M12 2v4"/><path d="M15 6H9a3 3 0 0 0-3 3v3h12V9a3 3 0 0 0-3-3Z"/><path d="M8 12v4a4 4 0 0 0 8 0v-4"/></svg>`,
-  },
-  {
-    id: "ide-mode",
-    label: "Code Mode",
-    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4 h-5 shrink-0 text-(--sidebar-icon-color)"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M9 12h12"/></svg>`,
   },
   {
     id: "notifications",
@@ -210,10 +204,6 @@ interface ProPrefs {
   hotReload: boolean;
   safeMode: boolean;
   developerMode: boolean;
-  defaultMode: ViewMode;
-  autoSave: boolean;
-  editorFontSize: number;
-  tabSize: number;
   pluginsShortcut: string;
   notifications: NotificationPrefs;
 }
@@ -227,10 +217,6 @@ function loadPrefs(): ProPrefs {
         hotReload: true,
         safeMode: false,
         developerMode: false,
-        defaultMode: "chat",
-        autoSave: true,
-        editorFontSize: 13,
-        tabSize: 2,
         pluginsShortcut: "Alt+P",
         ...parsed,
         notifications: {
@@ -244,10 +230,6 @@ function loadPrefs(): ProPrefs {
     hotReload: true,
     safeMode: false,
     developerMode: false,
-    defaultMode: "chat",
-    autoSave: true,
-    editorFontSize: 13,
-    tabSize: 2,
     pluginsShortcut: "Alt+P",
     notifications: { ...DEFAULT_NOTIFICATION_PREFS },
   };
@@ -296,7 +278,6 @@ function setActiveViewMode(mode: ViewMode): void {
   try {
     window.localStorage.setItem(STORAGE_MODE_KEY, mode);
   } catch {}
-  syncHeaderSwitch();
   window.dispatchEvent(new CustomEvent("t3pro:viewModeChanged", { detail: { mode } }));
   emitEvent("viewMode.changed", { mode });
 }
@@ -558,39 +539,6 @@ function renderProSettingsBody(tab: ProTab): string {
         </div>
       `;
     }
-    case "ide-mode":
-      return `
-        <div class="t3pro-settings-page">
-          ${renderSettingsSection(
-            "Workspace Layout",
-            [
-              renderNativeSettingsRow(
-                "Default View Mode",
-                "Choose whether T3 Code opens in Chat or Code Mode on startup.",
-                `<select data-t3pro-select="defaultMode" class="t3pro-native-select">
-                  <option value="chat" ${prefs.defaultMode === "chat" ? "selected" : ""}>Chat</option>
-                  <option value="ide" ${prefs.defaultMode === "ide" ? "selected" : ""}>Code</option>
-                </select>`,
-              ),
-              renderNativeSettingsRow(
-                "Toggle Shortcut",
-                "Keyboard shortcut to switch between Chat and Code Mode.",
-                `<kbd class="t3pro-kbd">Ctrl + Shift + E</kbd>`,
-              ),
-              renderNativeSettingsRow(
-                "Auto Save",
-                "Automatically save edited files after a short delay. Turn off to save manually with Ctrl+S.",
-                renderSwitch("autoSave", prefs.autoSave),
-              ),
-              renderNativeSettingsRow(
-                "Editor Font Size",
-                "Font size in pixels for the Code Mode editor.",
-                `<span class="t3pro-pill-tag">${prefs.editorFontSize}px</span>`,
-              ),
-            ].join(""),
-          )}
-        </div>
-      `;
     case "notifications": {
       const n = prefs.notifications;
       return `
@@ -1443,13 +1391,6 @@ function wireProSettingsEvents(panel: HTMLElement): void {
       force: true,
     });
   });
-
-  const selectEl = panel.querySelector<HTMLSelectElement>('[data-t3pro-select="defaultMode"]');
-  selectEl?.addEventListener("change", () => {
-    const val = selectEl.value === "ide" ? "ide" : "chat";
-    savePrefs({ defaultMode: val });
-    setActiveViewMode(val);
-  });
 }
 
 function syncNativeSettingsCategory(): void {
@@ -1580,40 +1521,7 @@ function detectProjectFolderName(): string {
   return "Workspace";
 }
 
-function syncHeaderSwitch(): void {
-  if (typeof document === "undefined") return;
-  const mode = getActiveViewMode();
-  const controlsBar = document.querySelector("[data-workspace-titlebar-controls]");
-
-  let switcher = document.getElementById("t3pro-mode-switch");
-  if (!controlsBar) {
-    document.documentElement.classList.remove("t3pro-has-switch");
-    switcher?.remove();
-    return;
-  }
-
-  document.documentElement.classList.add("t3pro-has-switch");
-  if (!switcher) {
-    switcher = document.createElement("div");
-    switcher.id = "t3pro-mode-switch";
-    switcher.className = "t3pro-mode-switch [-webkit-app-region:no-drag]";
-    document.body.appendChild(switcher);
-  }
-
-  const nextKey = mode;
-  if (switcher.dataset.renderedMode !== nextKey) {
-    switcher.dataset.renderedMode = nextKey;
-    switcher.innerHTML = `
-      <button type="button" class="t3pro-mode-btn ${mode === "chat" ? "active" : ""}" data-t3pro-mode="chat">Chat</button>
-      <button type="button" class="t3pro-mode-btn ${mode === "ide" ? "active" : ""}" data-t3pro-mode="ide">Code</button>
-    `;
-    switcher.querySelector('[data-t3pro-mode="chat"]')?.addEventListener("click", () => setActiveViewMode("chat"));
-    switcher.querySelector('[data-t3pro-mode="ide"]')?.addEventListener("click", () => setActiveViewMode("ide"));
-  }
-}
-
 function renderAll(): void {
-  syncHeaderSwitch();
   syncNativeSettingsCategory();
 }
 
@@ -1759,12 +1667,17 @@ function buildClientPluginContext(bundle: UiNode) {
       },
       mountSlot: (_slot: string, id: string, htmlOrElement: string | HTMLElement) => {
         if (!hasPerm("ui:mount")) throw new Error(`Missing "ui:mount" permission`);
-        const host = document.querySelector("[data-workspace-titlebar-controls]") ?? document.body;
+        let overlayRoot = document.getElementById("t3pro-overlay-root");
+        if (!overlayRoot) {
+          overlayRoot = document.createElement("div");
+          overlayRoot.id = "t3pro-overlay-root";
+          document.body.appendChild(overlayRoot);
+        }
         const wrap = document.createElement("div");
         wrap.id = `t3pro-slot-${pluginId}-${id}`;
         if (typeof htmlOrElement === "string") wrap.innerHTML = htmlOrElement;
         else wrap.appendChild(htmlOrElement);
-        host.appendChild(wrap);
+        overlayRoot.appendChild(wrap);
         const off = () => wrap.remove();
         cleanups.push(off);
         return off;
@@ -2023,10 +1936,13 @@ function initT3ProClient(): void {
           return;
         }
 
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "e") {
-          event.preventDefault();
-          api.toggleViewMode();
-          return;
+        for (const cmd of pluginCommands.values()) {
+          if (cmd.keybind && matchesKeyCombo(event, cmd.keybind)) {
+            event.preventDefault();
+            event.stopPropagation();
+            void cmd.run();
+            return;
+          }
         }
 
         const prefs = loadPrefs();

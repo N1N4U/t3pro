@@ -1,0 +1,251 @@
+/* Code Mode Plugin Styles — Isolated from React Virtual DOM */
+html.t3pro-ide-active body {
+  --t3pro-ide-dock-width: 54vw;
+}
+
+html.t3pro-ide-active #root,
+html.t3pro-ide-active #app {
+  width: calc(100vw - var(--t3pro-ide-dock-width, 54vw)) !important;
+  max-width: calc(100vw - var(--t3pro-ide-dock-width, 54vw)) !important;
+}
+
+/* Floating Safe Switcher in #t3pro-overlay-root */
+.t3pro-code-mode-switcher {
+  position: fixed;
+  top: 7px;
+  right: 146px;
+  z-index: 99991;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--background, #09090b);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  padding: 2px;
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+  user-select: none;
+}
+
+.t3pro-code-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground, #8b93a7);
+  padding: 2px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.t3pro-code-mode-btn:hover {
+  color: var(--foreground, #f4f4f5);
+}
+
+.t3pro-code-mode-btn.active {
+  background: var(--secondary, #27272a);
+  color: var(--foreground, #fafafa);
+  font-weight: 600;
+}
+
+/* Split-pane IDE Dock */
+.t3pro-ide-dock {
+  --t3pro-explorer-width: 240px;
+  position: fixed;
+  top: var(--workspace-topbar-height, 42px);
+  right: 0;
+  bottom: 0;
+  width: var(--t3pro-ide-dock-width, 54vw);
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 4px 1fr 4px var(--t3pro-explorer-width, 240px);
+  background: var(--background, #09090b);
+  color: var(--foreground, #f4f4f5);
+  border-left: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+}
+
+.t3pro-ide-resizer-x,
+.t3pro-ide-resizer-x-inner {
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.t3pro-ide-resizer-x:hover,
+.t3pro-ide-resizer-x-inner:hover {
+  background: var(--border, rgba(255, 255, 255, 0.2));
+}
+
+.t3pro-ide-resizer-y {
+  height: 4px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.t3pro-ide-resizer-y:hover {
+  background: var(--border, rgba(255, 255, 255, 0.2));
+}
+
+.t3pro-ide-editor-col {
+  --t3pro-terminal-height: 190px;
+  display: grid;
+  grid-template-rows: auto 1fr 4px var(--t3pro-terminal-height, 190px);
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+}
+
+.t3pro-ide-explorer-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.t3pro-ide-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  background: var(--card, rgba(255, 255, 255, 0.02));
+}
+
+.t3pro-ide-folder-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t3pro-ide-editor-body,
+.t3pro-ide-explorer-body {
+  padding: 10px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.t3pro-ide-editor-body textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  background: transparent;
+  color: var(--foreground, #f4f4f5);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--t3pro-editor-font-size, 13px);
+  tab-size: var(--t3pro-tab-size, 2);
+  border: none;
+  outline: none;
+  line-height: 1.5;
+}
+
+.t3pro-ide-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  background: var(--card, rgba(255, 255, 255, 0.01));
+}
+
+.t3pro-ide-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--muted, rgba(255, 255, 255, 0.04));
+  font-size: 12px;
+  color: var(--muted-foreground, #8b93a7);
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.t3pro-ide-tab.active {
+  background: var(--secondary, #27272a);
+  color: var(--foreground, #fafafa);
+  border-color: var(--border, rgba(255, 255, 255, 0.1));
+}
+
+.t3pro-ide-tab-close {
+  cursor: pointer;
+  opacity: 0.6;
+  font-size: 11px;
+}
+
+.t3pro-ide-tab-close:hover {
+  opacity: 1;
+}
+
+.t3pro-ide-terminal-slot {
+  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  background: var(--card, #0a0c10);
+  display: flex;
+  flex-direction: column;
+}
+
+.t3pro-ide-terminal-hint {
+  padding: 10px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--muted-foreground, #8b93a7);
+}
+
+.t3pro-ide-muted {
+  color: var(--muted-foreground, #8b93a7);
+}
+
+.t3pro-ide-muted-inline {
+  color: var(--muted-foreground, #8b93a7);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.t3pro-ide-icon-btn {
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: transparent;
+  color: var(--muted-foreground, #a1a1aa);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.t3pro-ide-icon-btn:hover {
+  color: var(--foreground, #fafafa);
+  background: var(--secondary, #27272a);
+}
+
+.t3pro-tree-node {
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground, #8b93a7);
+}
+
+.t3pro-tree-node:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--foreground, #f4f4f5);
+}
+
+.t3pro-tree-node.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--foreground, #fafafa);
+  font-weight: 500;
+}

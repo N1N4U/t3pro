@@ -14,16 +14,5 @@
     "safeMode": false,
     "notifyOnUpdate": true,
     "debug": false
-  },
-  "ideMode": {
-    "paneWidths": {
-      "thread": 260,
-      "chat": 420,
-      "explorer": 240
-    },
-    "terminalOpen": true,
-    "editorFontSize": 13,
-    "tabSize": 2,
-    "toggleShortcut": "Ctrl+Shift+E"
   }
 }
