@@ -521,7 +521,7 @@ try {
         }).unref();
         return true;
       }
-      spawn("sh", ["-c", "for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do if command -v \"$t\" >/dev/null 2>&1; then exec \"$t\" -e bash -lc \"$T3PRO_UPDATE_CMD; exec bash\"; fi; done"], {
+      spawn("sh", ["-c", 'for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do if command -v "$t" >/dev/null 2>&1; then exec "$t" -e bash -lc "$T3PRO_UPDATE_CMD; exec bash"; fi; done'], {
         detached: true,
         stdio: "ignore",
         env: { ...process.env, T3PRO_UPDATE_CMD: shCmd },
