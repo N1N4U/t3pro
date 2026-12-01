@@ -1396,7 +1396,7 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     const btn = ev.currentTarget as HTMLButtonElement;
     btn.disabled = true;
     btn.textContent = "Checking...";
-    void invokeMain<{ version?: string; publishedAt?: string; error?: string } | null>("t3pro:checkUpdates")
+    void invokeMain<{ version?: string; currentVersion?: string; channel?: string; updateAvailable?: boolean; error?: string } | null>("t3pro:checkUpdates")
       .then((data) => {
         if (data === undefined) {
           showSdkToast("Desktop bridge unavailable. Restart or reinstall T3 Pro.");
@@ -1406,11 +1406,11 @@ function wireProSettingsEvents(panel: HTMLElement): void {
           showSdkToast(data?.error ? `Update check failed: ${data.error}` : "Could not check for updates.");
           return;
         }
-        if (data.version !== "0.1.0") {
-          showSdkToast(`Update available: v${data.version}`);
-          void invokeMain("t3pro:openExternal", "https://github.com/N1N4U/t3pro/releases/tag/latest");
+        if (data.updateAvailable) {
+          showSdkToast(`Update available: v${data.version} (${data.channel ?? "stable"}) — launching updater...`);
+          void invokeMain("t3pro:applyUpdate", { channel: data.channel });
         } else {
-          showSdkToast(`Up to date (v${data.version})`);
+          showSdkToast(`Up to date (v${data.version}, ${data.channel ?? "stable"})`);
         }
       })
       .catch((err) => {
@@ -1890,8 +1890,17 @@ function applyPluginBundles(bundles: UiNode[]): void {
       }
       if (typeof b.clientCode === "string" && b.clientCode.trim()) {
         const cleaned = b.clientCode.replace(/export\s+default\s+/g, "return ");
-        const factory = new Function("ctx", cleaned);
-        const mod = factory(ctx);
+        const modReg = (window as unknown as { __t3proPluginModules?: Record<string, unknown> }).__t3proPluginModules
+          ?? ((window as unknown as { __t3proPluginModules: Record<string, unknown> }).__t3proPluginModules = {});
+        delete modReg[id];
+        const script = document.createElement("script");
+        script.textContent = `(function(){try{var fn=function(ctx){\n${cleaned}\n};window.__t3proPluginModules[${JSON.stringify(id)}]=fn;}catch(e){window.__t3proPluginModules[${JSON.stringify(id)}]=e;}})();`;
+        document.head.appendChild(script);
+        script.remove();
+        const loaded = modReg[id];
+        delete modReg[id];
+        if (loaded instanceof Error) throw loaded;
+        const mod = typeof loaded === "function" ? (loaded as (c: unknown) => any)(ctx) : null;
         if (mod && typeof mod.onLoad === "function") {
           if (Array.isArray(mod.settingsSchema)) {
             ctx.ui.registerSettingsSchema(mod.settingsSchema, (action) => mod.onSettingsAction?.(action, ctx));

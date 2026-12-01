@@ -83,9 +83,13 @@ jobs:
             const pkg = require("./package.json");
             const fs = require("fs");
             const tag = "${{ steps.t3code_dist.outputs.release_tag }}";
+            const isDev = tag === "dev-latest";
+            const ver = isDev ? `${pkg.version}-dev-1.${process.env.GITHUB_RUN_NUMBER || "0"}` : pkg.version;
+            const channel = isDev ? "dev" : "stable";
+            fs.writeFileSync("release-stage/dist/t3pro-meta.json", JSON.stringify({ version: ver, channel }, null, 2));
             fs.writeFileSync("latest.json", JSON.stringify({
-              version: pkg.version,
-              channel: tag === "dev-latest" ? "dev" : "stable",
+              version: ver,
+              channel,
               publishedAt: new Date().toISOString(),
               bundleZipUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.zip`,
               bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.tar.gz`
