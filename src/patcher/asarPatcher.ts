@@ -80,6 +80,10 @@ function copyInjectedAssets(targetDir: string): void {
   const sourceDir = fs.existsSync(distDir) ? distDir : srcFallbackDir;
 
   fs.mkdirSync(targetDir, { recursive: true });
+  const metaSrc = path.join(projectRoot, "dist", "t3pro-meta.json");
+  if (fs.existsSync(metaSrc)) {
+    fs.copyFileSync(metaSrc, path.join(targetDir, "t3pro-meta.json"));
+  }
   for (const fileName of ["t3pro-client.js", "t3pro-styles.css"]) {
     const srcFile = path.join(sourceDir, fileName);
     if (fs.existsSync(srcFile)) {
@@ -474,7 +478,7 @@ try {
         : fetch;
     const readLocalMeta = () => {
       try {
-        const metaPath = path.join(__dirname, "..", "t3pro-meta.json");
+        const metaPath = path.join(runtimeDir, "t3pro-meta.json");
         if (fs.existsSync(metaPath)) return JSON.parse(fs.readFileSync(metaPath, "utf8"));
       } catch {}
       return { version: "1.0.0", channel: "stable" };
