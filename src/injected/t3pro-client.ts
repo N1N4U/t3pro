@@ -139,6 +139,39 @@ const BROWSE_CATALOG: CatalogPluginItem[] = [
   },
 ];
 
+const pluginRemoteVersions = new Map<string, string>();
+let pluginUpdateCheckStarted = false;
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+function checkPluginUpdates(): void {
+  if (pluginUpdateCheckStarted) return;
+  pluginUpdateCheckStarted = true;
+  for (const item of BROWSE_CATALOG) {
+    pluginRemoteVersions.set(item.id, item.version);
+    fetch(`${item.rawBaseUrl}/plugin.json?t=${Date.now()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((meta: { version?: string } | null) => {
+        if (meta?.version && typeof meta.version === "string") {
+          pluginRemoteVersions.set(item.id, meta.version);
+          rerenderActiveProPanel();
+        }
+      })
+      .catch(() => {});
+  }
+}
+
 interface PluginItem {
   id: string;
   name: string;
@@ -523,9 +556,13 @@ function renderProSettingsBody(tab: ProTab): string {
               : `<div class="t3pro-plugins-grid">
             ${
               filtered.length > 0
-                ? filtered
+                ? (checkPluginUpdates(),
+                  filtered
                     .map(
-                      (plugin) => `
+                      (plugin) => {
+                        const remoteVersion = pluginRemoteVersions.get(plugin.id);
+                        const hasUpdate = Boolean(remoteVersion && compareSemver(remoteVersion, plugin.version) > 0);
+                        return `
                   <div class="t3pro-plugin-card" data-plugin-id="${plugin.id}">
                     <div>
                       <div class="t3pro-plugin-card-head">
@@ -543,14 +580,16 @@ function renderProSettingsBody(tab: ProTab): string {
                         <button type="button" class="t3pro-icon-btn ${capturingPluginKeybindId === plugin.id ? "is-capturing" : ""}" data-t3pro-plugin-keybind="${plugin.id}">
                           ${KEY_ICON_SVG}<span>${capturingPluginKeybindId === plugin.id ? "Press keys..." : plugin.keybind ? plugin.keybind : "Keybind"}</span>
                         </button>
+                        ${hasUpdate ? `<button type="button" class="t3pro-icon-btn t3pro-btn-update" data-t3pro-plugin-update="${plugin.id}" title="Update to v${remoteVersion}"><span>Update</span></button>` : ""}
                         ${!plugin.enabled ? `<button type="button" class="t3pro-icon-btn t3pro-btn-danger" data-t3pro-plugin-delete="${plugin.id}" title="Delete plugin"><span>Delete</span></button>` : ""}
                       </div>
                       ${renderSwitch(`plugin:${plugin.id}`, plugin.enabled)}
                     </div>
                   </div>
-                `,
+                `;
+                      },
                     )
-                    .join("")
+                    .join(""))
                 : `<div class="t3pro-pill-tag">No plugins match the current filters.</div>`
             }
           </div>`
@@ -1351,6 +1390,34 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     btn.addEventListener("click", () => {
       const id = btn.dataset.t3proPluginInfo;
       if (id) openPluginInfoModal(id);
+    });
+  });
+
+  panel.querySelectorAll<HTMLButtonElement>("[data-t3pro-plugin-update]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.t3proPluginUpdate;
+      const item = BROWSE_CATALOG.find((c) => c.id === id);
+      if (!item) return;
+      const remoteVersion = pluginRemoteVersions.get(item.id) ?? item.version;
+      btn.disabled = true;
+      btn.textContent = "Updating...";
+      void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", { ...item, version: remoteVersion })
+        .then((bundles) => {
+          if (!Array.isArray(bundles)) {
+            btn.disabled = false;
+            btn.textContent = "Update";
+            showSdkToast(`Update failed: desktop bridge unavailable.`);
+            return;
+          }
+          applyPluginBundles(bundles);
+          rerenderActiveProPanel();
+          showSdkToast(`Updated ${item.name} to v${remoteVersion}`);
+        })
+        .catch((err) => {
+          btn.disabled = false;
+          btn.textContent = "Update";
+          showSdkToast(`Update failed: ${String(err)}`);
+        });
     });
   });
 
