@@ -987,7 +987,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
                </div>
              ) : null
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index cee04e2fa7..0cb962ce11 100644
+index cee04e2fa7..545fcbb9ae 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
 @@ -60,6 +60,7 @@ import {
@@ -1007,15 +1007,6 @@ index cee04e2fa7..0cb962ce11 100644
    mode: PreviewPanelMode;
    maximized?: boolean;
    open?: boolean;
-@@ -1087,7 +1090,7 @@ function RightPanelTab(
-             aria-hidden
-           />
-         ) : null}
--      </PanelTabCloseButton>
-+      </span>
-       {audio === "none" || !audioRuntimeTabId ? null : (
-         <SharedTooltipTrigger
-           render={
 @@ -1167,6 +1170,17 @@ function RightPanelTab(
            }
          />
@@ -1133,7 +1124,7 @@ index 69da3a9ddc..9e24eede54 100644
    if (!sheet) {
      return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
 diff --git a/apps/web/src/components/chat/PanelLayoutControls.tsx b/apps/web/src/components/chat/PanelLayoutControls.tsx
-index dd0215a632..5f2c54dd10 100644
+index dd0215a632..073a22ec4f 100644
 --- a/apps/web/src/components/chat/PanelLayoutControls.tsx
 +++ b/apps/web/src/components/chat/PanelLayoutControls.tsx
 @@ -1,9 +1,8 @@
@@ -1163,7 +1154,7 @@ index dd0215a632..5f2c54dd10 100644
    showThreadPanelControl = true,
    showTerminalControl = true,
    showRightPanelControl = true,
-@@ -101,62 +102,19 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
+@@ -101,62 +102,22 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
          <SharedTooltipTrigger
            render={<span className="flex shrink-0" />}
            label={
@@ -1173,6 +1164,9 @@ index dd0215a632..5f2c54dd10 100644
 -                ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
 -                : gt`Toggle terminal drawer`
 -              : gt`Terminal drawer is unavailable`
++                ? gt`Toggle terminal (${{ shortcut: terminalShortcutLabel }})`
++                : gt`Toggle terminal`
++              : gt`Toggle terminal`
            }
            side="bottom"
          >
@@ -1341,7 +1335,7 @@ index 8a7490cae2..2700a3ec81 100644
        script.autoOpenPreview &&
        script.previewUrl &&
 diff --git a/apps/web/src/components/files/FileBrowserPanel.tsx b/apps/web/src/components/files/FileBrowserPanel.tsx
-index f30fdf99bf..d2f2d3f5e6 100644
+index f30fdf99bf..5a60bd7410 100644
 --- a/apps/web/src/components/files/FileBrowserPanel.tsx
 +++ b/apps/web/src/components/files/FileBrowserPanel.tsx
 @@ -13,7 +13,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -2262,11 +2256,10 @@ index f30fdf99bf..d2f2d3f5e6 100644
          <FileSearchField
            ref={searchInputRef}
            name="project-files-search"
-@@ -696,16 +1456,50 @@ export default function FileBrowserPanel({
-               expandAll || allDirectoriesExpanded
+@@ -697,15 +1457,52 @@ export default function FileBrowserPanel({
                  ? gt`Collapse all folders`
                  : gt`Expand all folders`
--            }
+             }
 -          >
 -            {allDirectoriesExpanded ? (
 -              <ChevronsDownUpIcon className="size-3.5" />
@@ -2274,7 +2267,8 @@ index f30fdf99bf..d2f2d3f5e6 100644
 -              <ChevronsUpDownIcon className="size-3.5" />
 -            )}
 -          </SharedTooltipTrigger>
--        ) : null}
++          />
+         ) : null}
        </div>
 +      {inlinePrompt ? (
 +        <form
