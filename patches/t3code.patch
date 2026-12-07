@@ -430,7 +430,7 @@ index 4f08b517d8..0e4da87ce0 100644
    };
  }
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 41cdf5e6a7..b5ec51fb35 100644
+index 41cdf5e6a7..1f7d3b57c8 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -149,6 +149,7 @@ import {
@@ -489,7 +489,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
      rightPanelPresenceValue,
      panelAnimationsActive,
      activeThreadKey,
-@@ -1312,47 +1333,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1312,18 +1333,9 @@ export default function ChatView(props: ChatViewProps) {
    const [chatCanvasStore] = useState(createChatCanvasStore);
  
    const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
@@ -500,44 +500,23 @@ index 41cdf5e6a7..b5ec51fb35 100644
 -      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
 -      : null;
 -  const activeProject = useProject(activeProjectRef);
--  const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
--  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
--  const missingPath = missingWorkspacePath(serverRuntime?.lastError);
+   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
 -  const workspaceError =
 -    missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
--  const workspaceRecovery = useEnvironmentQuery(
--    isServerThread && workspacePath !== undefined && missingPath === workspacePath
--      ? filesystemEnvironment.workspaceRecovery({
--          environmentId,
--          input: {
--            path: workspacePath,
--            failureKey: serverRuntime?.lastErrorSource ?? activeLatestRun?.runId ?? routeThreadKey,
--          },
--        })
--      : null,
--  );
--  const missingWorkspace =
--    isServerThread &&
--    workspacePath !== undefined &&
--    missingPath === workspacePath &&
+   const workspaceRecovery = useEnvironmentQuery(
+     isServerThread && workspacePath !== undefined && missingPath === workspacePath
+       ? filesystemEnvironment.workspaceRecovery({
+@@ -1339,7 +1351,6 @@ export default function ChatView(props: ChatViewProps) {
+     isServerThread &&
+     workspacePath !== undefined &&
+     missingPath === workspacePath &&
 -    // A failed check, such as on a connection without filesystem read, must not block sending.
--    workspaceRecovery.error === null &&
--    workspaceRecovery.data?.entries[0]?.kind !== "directory"
--      ? {
--          path: workspacePath,
--          changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
--          canMove:
--            canMoveWorkspace &&
--            canOperateThread &&
--            activeThreadShell?.archivedAt === null &&
--            activeThreadShell.lineage.relationshipToParent !== "subagent" &&
--            threadCanStartHandoff(activeThreadShell.handoff),
--        }
--      : null;
-   const activeProjectSettings = resolveProjectSettings(
-     settings,
-     activeProject?.id ?? null,
-@@ -1808,13 +1788,17 @@ export default function ChatView(props: ChatViewProps) {
+     workspaceRecovery.error === null &&
+     workspaceRecovery.data?.entries[0]?.kind !== "directory"
+       ? {
+@@ -1808,13 +1819,17 @@ export default function ChatView(props: ChatViewProps) {
      blobPreviews: optimisticBlobPreviews,
      setOptimisticUserMessages: setHeldOptimisticUserMessages,
    });
@@ -562,7 +541,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
    );
    const timelineEntriesInput = {
      optimisticMessages: optimisticUserMessages,
-@@ -1831,7 +1815,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1831,7 +1846,10 @@ export default function ChatView(props: ChatViewProps) {
    // The structure has no assistant or reasoning text, so those rows stay out of
    // ChatView's own entries (anchoring, rewind, prompt history); ThreadTimeline
    // renders every row from the live turn items.
@@ -574,7 +553,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
    const hasStreamedTimelineRows =
      isServerThread && serverTimelineRows.length !== serverVisibleTurnItems.length;
    const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
-@@ -3386,7 +3373,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3386,7 +3404,18 @@ export default function ChatView(props: ChatViewProps) {
      });
    };
    const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
@@ -594,7 +573,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
    const sendPreviewAnnotation = (
      annotation: PreviewAnnotationPayload,
      image: ComposerImageAttachment | null,
-@@ -3666,10 +3664,278 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3666,10 +3695,278 @@ export default function ChatView(props: ChatViewProps) {
      runShellCommand: runSideChatShellCommandStable,
    };
  
@@ -873,7 +852,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
    const rightPanelContent = activeThreadRef ? (
      <RightPanelSurfaceContent
        surface={renderedRightPanelSurface}
-@@ -3723,9 +3989,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3723,9 +4020,13 @@ export default function ChatView(props: ChatViewProps) {
          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
          onPendingChange: handleFilePendingChangeStable,
        }}
@@ -887,7 +866,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
      terminalAvailable: activeProject !== null,
      terminalOpen: terminalUiState.terminalOpen,
      terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
-@@ -3738,7 +4008,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3738,7 +4039,18 @@ export default function ChatView(props: ChatViewProps) {
      rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
      onToggleTerminal: toggleTerminalVisibilityStable,
      onToggleThreadPanel: toggleThreadPanelStable,
@@ -907,7 +886,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
    } satisfies PanelLayoutControlsProps;
    const rightPanelMaximizeShortcutLabel = shortcutLabelForCommand(
      keybindings,
-@@ -3753,7 +4034,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3753,7 +4065,7 @@ export default function ChatView(props: ChatViewProps) {
    const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
    const panelLayoutControls = (
      <WorkspaceTitlebarControls
@@ -916,7 +895,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
        rightPanelOpen={rightPanelOpen}
        animationsActive={panelAnimationsActive}
        maximized={rightPanelMaximized}
-@@ -3826,7 +4107,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3826,7 +4138,7 @@ export default function ChatView(props: ChatViewProps) {
              {isElectron && rightPanelControlsAtRoot ? (
                <span
                  aria-hidden
@@ -925,7 +904,7 @@ index 41cdf5e6a7..b5ec51fb35 100644
                />
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-@@ -4471,46 +4752,34 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4471,46 +4783,34 @@ export default function ChatView(props: ChatViewProps) {
              )}
            </ThreadFindCanvas>
          </div>
