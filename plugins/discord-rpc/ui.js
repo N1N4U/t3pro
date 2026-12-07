@@ -224,12 +224,14 @@ export default {
 
   onLoad(ctx) {
     let lastSent = "";
+    let lastTypedAt = 0;
     const pushFromSnapshot = (snap = {}) => {
       const ws = ctx.workspace.getState();
       const isSettings = Boolean(document.querySelector('[data-workspace-area="settings"]'));
       const filePath = snap.activeFilePath || "";
       const fileName = filePath ? filePath.split(/[\\/]/).pop() || filePath : "";
       const isCode = snap.codeMode ?? ws.viewMode === "ide";
+      const isTyping = Date.now() - lastTypedAt < 5000;
 
       let kind = "idle";
       let actionText = "";
@@ -239,6 +241,9 @@ export default {
       } else if (snap.isAiWorking) {
         kind = "ai";
         actionText = `${snap.provider || "Antigravity"} Thinking`;
+      } else if (isTyping) {
+        kind = "plugin";
+        actionText = "Writing prompt...";
       } else if (isCode && fileName) {
         kind = "editing";
       }
@@ -258,7 +263,15 @@ export default {
     };
 
     const onActivity = (evt) => pushFromSnapshot(evt?.detail || {});
+    const onInput = (evt) => {
+      const el = evt?.target;
+      if (el && el.closest && el.closest('[data-composer-rich-text], textarea')) {
+        lastTypedAt = Date.now();
+        pushFromSnapshot(window.__t3proLastActivity || {});
+      }
+    };
     window.addEventListener("t3pro:activity", onActivity);
+    document.addEventListener("input", onInput, true);
     const offWs = ctx.workspace.onChange(() =>
       pushFromSnapshot(window.__t3proLastActivity || {}),
     );
@@ -271,6 +284,7 @@ export default {
     return () => {
       clearInterval(timer);
       window.removeEventListener("t3pro:activity", onActivity);
+      document.removeEventListener("input", onInput, true);
       offWs();
     };
   },

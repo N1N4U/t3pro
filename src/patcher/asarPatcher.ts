@@ -80,6 +80,10 @@ function copyInjectedAssets(targetDir: string): void {
   const sourceDir = fs.existsSync(distDir) ? distDir : srcFallbackDir;
 
   fs.mkdirSync(targetDir, { recursive: true });
+  const metaSrc = path.join(projectRoot, "dist", "t3pro-meta.json");
+  if (fs.existsSync(metaSrc)) {
+    fs.copyFileSync(metaSrc, path.join(targetDir, "t3pro-meta.json"));
+  }
   for (const fileName of ["t3pro-client.js", "t3pro-styles.css"]) {
     const srcFile = path.join(sourceDir, fileName);
     if (fs.existsSync(srcFile)) {
@@ -468,16 +472,65 @@ try {
       }
       return false;
     });
-    electron.ipcMain.handle("t3pro:checkUpdates", async () => {
+    const fetchFn =
+      electron.net && typeof electron.net.fetch === "function"
+        ? electron.net.fetch.bind(electron.net)
+        : fetch;
+    const readLocalMeta = () => {
       try {
-        const res = await fetch("https://github.com/N1N4U/t3pro/releases/download/latest/latest.json", {
+        const metaPath = path.join(runtimeDir, "t3pro-meta.json");
+        if (fs.existsSync(metaPath)) return JSON.parse(fs.readFileSync(metaPath, "utf8"));
+      } catch {}
+      return { version: "1.0.0", channel: "stable" };
+    };
+    electron.ipcMain.handle("t3pro:checkUpdates", async () => {
+      const meta = readLocalMeta();
+      const channel = meta.channel === "dev" ? "dev" : "stable";
+      const tag = channel === "dev" ? "dev-latest" : "latest";
+      try {
+        const res = await fetchFn("https://github.com/N1N4U/t3pro/releases/download/" + tag + "/latest.json", {
           headers: { "User-Agent": "t3pro-updater" },
         });
-        if (!res.ok) return null;
-        return await res.json();
-      } catch {
-        return null;
+        if (!res.ok) return { error: "HTTP " + res.status };
+        const remote = await res.json();
+        return {
+          ...remote,
+          currentVersion: meta.version,
+          channel,
+          updateAvailable: Boolean(remote && remote.version && remote.version !== meta.version),
+        };
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : String(err) };
       }
+    });
+    electron.ipcMain.handle("t3pro:applyUpdate", (_e, p) => {
+      const { spawn } = require("node:child_process");
+      const meta = readLocalMeta();
+      const channel = (p && p.channel === "dev") || meta.channel === "dev" ? "dev" : "main";
+      if (process.platform === "win32") {
+        const psCmd = (channel === "dev" ? '$env:T3PRO_CHANNEL="dev"; ' : "") +
+          "irm https://raw.githubusercontent.com/N1N4U/t3pro/" + channel + "/install.ps1 | iex";
+        spawn("cmd.exe", ["/c", "start", "powershell", "-NoExit", "-Command", psCmd], {
+          detached: true,
+          stdio: "ignore",
+        }).unref();
+        return true;
+      }
+      const shCmd = (channel === "dev" ? "T3PRO_CHANNEL=dev " : "") +
+        "curl -fsSL https://raw.githubusercontent.com/N1N4U/t3pro/" + channel + "/install.sh | bash";
+      if (process.platform === "darwin") {
+        spawn("osascript", ["-e", 'tell application "Terminal" to do script "' + shCmd.replace(/"/g, '\\"') + '"', "-e", 'tell application "Terminal" to activate'], {
+          detached: true,
+          stdio: "ignore",
+        }).unref();
+        return true;
+      }
+      spawn("sh", ["-c", 'for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do if command -v "$t" >/dev/null 2>&1; then exec "$t" -e bash -lc "$T3PRO_UPDATE_CMD; exec bash"; fi; done'], {
+        detached: true,
+        stdio: "ignore",
+        env: { ...process.env, T3PRO_UPDATE_CMD: shCmd },
+      }).unref();
+      return true;
     });
     electron.ipcMain.handle("t3pro:plugins:readReadme", async (_e, p) => {
       if (!p || typeof p.pluginId !== "string") return "";
@@ -485,7 +538,7 @@ try {
       if (fs.existsSync(installedReadme)) return fs.readFileSync(installedReadme, "utf8");
       if (typeof p.readmeUrl === "string" && p.readmeUrl.startsWith("https://")) {
         try {
-          const res = await fetch(p.readmeUrl);
+          const res = await fetchFn(p.readmeUrl);
           if (res.ok) return await res.text();
         } catch {}
       }
@@ -499,10 +552,11 @@ try {
       fs.mkdirSync(destDir, { recursive: true });
       const files = Array.isArray(p.files) ? p.files : ["plugin.json", "README.md", "server.js", "ui.js"];
       for (const file of files) {
-        const res = await fetch(p.rawBaseUrl.replace(new RegExp("/$"), "") + "/" + file);
-        if (res.ok) {
-          fs.writeFileSync(path.join(destDir, file), await res.text(), "utf8");
+        const res = await fetchFn(p.rawBaseUrl.replace(new RegExp("/$"), "") + "/" + file);
+        if (!res.ok) {
+          throw new Error("Failed to download " + file + " (HTTP " + res.status + ")");
         }
+        fs.writeFileSync(path.join(destDir, file), await res.text(), "utf8");
       }
       scanPlugins();
       await loadPlugin(p.id);
@@ -659,24 +713,6 @@ export async function installPatch(
         extractAll(appBackupPath, stageDir);
 
         onProgress?.(65, "Injecting T3 Pro runtime & IDE Mode");
-        const projectRoot = config.get<string>("paths.projectRoot");
-        const builtDesktopDist = path.join(
-          projectRoot,
-          "t3code",
-          "apps",
-          "desktop",
-          "dist-electron",
-        );
-        if (fs.existsSync(builtDesktopDist)) {
-          fs.cpSync(builtDesktopDist, path.join(stageDir, "dist-electron"), {
-            recursive: true,
-            filter: (src) => !src.endsWith(".map"),
-          });
-        }
-
-        const runtimeDir = path.join(stageDir, "t3pro-runtime");
-        copyInjectedAssets(runtimeDir);
-
         const pkgJsonPath = path.join(stageDir, "package.json");
         let mainDir = path.join(stageDir, "dist-electron");
         let mainFile: string | null = null;
@@ -690,7 +726,31 @@ export async function installPatch(
           }
         }
 
+        const projectRoot = config.get<string>("paths.projectRoot");
+        const builtDesktopDist = path.join(
+          projectRoot,
+          "t3code",
+          "apps",
+          "desktop",
+          "dist-electron",
+        );
+        if (fs.existsSync(builtDesktopDist)) {
+          fs.cpSync(builtDesktopDist, mainDir, {
+            recursive: true,
+            filter: (src) => !src.endsWith(".map"),
+          });
+          const rootDesktopDist = path.join(stageDir, "dist-electron");
+          if (path.resolve(rootDesktopDist) !== path.resolve(mainDir) && fs.existsSync(rootDesktopDist)) {
+            fs.cpSync(builtDesktopDist, rootDesktopDist, {
+              recursive: true,
+              filter: (src) => !src.endsWith(".map"),
+            });
+          }
+        }
+
         fs.mkdirSync(mainDir, { recursive: true });
+        const runtimeDir = path.join(stageDir, "t3pro-runtime");
+        copyInjectedAssets(runtimeDir);
         const relRuntimeFromMain = path.relative(mainDir, runtimeDir);
         fs.writeFileSync(
           path.join(mainDir, "t3pro-bootstrap.cjs"),

@@ -139,6 +139,39 @@ const BROWSE_CATALOG: CatalogPluginItem[] = [
   },
 ];
 
+const pluginRemoteVersions = new Map<string, string>();
+let pluginUpdateCheckStarted = false;
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+function checkPluginUpdates(): void {
+  if (pluginUpdateCheckStarted) return;
+  pluginUpdateCheckStarted = true;
+  for (const item of BROWSE_CATALOG) {
+    pluginRemoteVersions.set(item.id, item.version);
+    fetch(`${item.rawBaseUrl}/plugin.json?t=${Date.now()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((meta: { version?: string } | null) => {
+        if (meta?.version && typeof meta.version === "string") {
+          pluginRemoteVersions.set(item.id, meta.version);
+          rerenderActiveProPanel();
+        }
+      })
+      .catch(() => {});
+  }
+}
+
 interface PluginItem {
   id: string;
   name: string;
@@ -523,9 +556,13 @@ function renderProSettingsBody(tab: ProTab): string {
               : `<div class="t3pro-plugins-grid">
             ${
               filtered.length > 0
-                ? filtered
+                ? (checkPluginUpdates(),
+                  filtered
                     .map(
-                      (plugin) => `
+                      (plugin) => {
+                        const remoteVersion = pluginRemoteVersions.get(plugin.id);
+                        const hasUpdate = Boolean(remoteVersion && compareSemver(remoteVersion, plugin.version) > 0);
+                        return `
                   <div class="t3pro-plugin-card" data-plugin-id="${plugin.id}">
                     <div>
                       <div class="t3pro-plugin-card-head">
@@ -543,14 +580,16 @@ function renderProSettingsBody(tab: ProTab): string {
                         <button type="button" class="t3pro-icon-btn ${capturingPluginKeybindId === plugin.id ? "is-capturing" : ""}" data-t3pro-plugin-keybind="${plugin.id}">
                           ${KEY_ICON_SVG}<span>${capturingPluginKeybindId === plugin.id ? "Press keys..." : plugin.keybind ? plugin.keybind : "Keybind"}</span>
                         </button>
+                        ${hasUpdate ? `<button type="button" class="t3pro-icon-btn t3pro-btn-update" data-t3pro-plugin-update="${plugin.id}" title="Update to v${remoteVersion}"><span>Update</span></button>` : ""}
                         ${!plugin.enabled ? `<button type="button" class="t3pro-icon-btn t3pro-btn-danger" data-t3pro-plugin-delete="${plugin.id}" title="Delete plugin"><span>Delete</span></button>` : ""}
                       </div>
                       ${renderSwitch(`plugin:${plugin.id}`, plugin.enabled)}
                     </div>
                   </div>
-                `,
+                `;
+                      },
                     )
-                    .join("")
+                    .join(""))
                 : `<div class="t3pro-pill-tag">No plugins match the current filters.</div>`
             }
           </div>`
@@ -1086,6 +1125,12 @@ function openPluginSettingsModal(pluginId: string): void {
   backdrop.id = "t3pro-modal-root";
   backdrop.className = "t3pro-modal-backdrop";
 
+  const formatSettingLabel = (key: string) =>
+    key
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
   const schemaEntry = pluginSettingsSchemas.get(pluginId);
   const entries = Object.entries(plugin.settings);
   const rowsHtml = schemaEntry
@@ -1093,11 +1138,12 @@ function openPluginSettingsModal(pluginId: string): void {
     : entries.length > 0
       ? entries
           .map(([k, v]) => {
+            const label = formatSettingLabel(k);
             if (typeof v === "boolean") {
-              return renderNativeSettingsRow(k, "", renderSwitch(`pset:${k}`, v));
+              return renderNativeSettingsRow(label, "", renderSwitch(`pset:${k}`, v));
             }
             return renderNativeSettingsRow(
-              k,
+              label,
               "",
               `<input type="text" class="t3pro-native-input" style="max-width: 180px;" data-t3pro-pset-input="${k}" value="${String(v).replace(/"/g, "&quot;")}" />`,
             );
@@ -1112,16 +1158,18 @@ function openPluginSettingsModal(pluginId: string): void {
         <button type="button" class="t3pro-icon-btn" data-t3pro-modal-close>✕</button>
       </div>
       <p class="t3pro-settings-row-desc">${plugin.description}</p>
-      <div class="t3pro-settings-group">${rowsHtml}</div>
-      <div class="t3pro-settings-group">
-        ${renderNativeSettingsRow(
-          "Settings Keybind",
-          "Multi-key shortcut to open this plugin's settings dialog.",
-          `<div style="display: flex; gap: 6px; align-items: center;">
-            <span class="t3pro-kbd">${plugin.keybind || "Unbound"}</span>
-            ${plugin.keybind ? `<button type="button" class="t3pro-icon-btn" data-t3pro-unbind-plugin>Unbind</button>` : ""}
-          </div>`,
-        )}
+      <div class="t3pro-modal-body">
+        <div class="${schemaEntry ? "t3pro-settings-group" : "t3pro-settings-group t3pro-settings-grid"}">${rowsHtml}</div>
+        <div class="t3pro-settings-group">
+          ${renderNativeSettingsRow(
+            "Settings Keybind",
+            "Multi-key shortcut to open this plugin's settings dialog.",
+            `<div style="display: flex; gap: 6px; align-items: center;">
+              <span class="t3pro-kbd">${plugin.keybind || "Unbound"}</span>
+              ${plugin.keybind ? `<button type="button" class="t3pro-icon-btn" data-t3pro-unbind-plugin>Unbind</button>` : ""}
+            </div>`,
+          )}
+        </div>
       </div>
       <div style="display: flex; justify-content: flex-end;">
         <button type="button" class="t3pro-native-btn" data-t3pro-modal-close>Done</button>
@@ -1316,7 +1364,14 @@ function wireProSettingsEvents(panel: HTMLElement): void {
       btn.textContent = "Installing...";
       void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", item)
         .then((bundles) => {
-          if (Array.isArray(bundles)) applyPluginBundles(bundles);
+          if (!Array.isArray(bundles)) {
+            btn.disabled = false;
+            btn.textContent = "Install";
+            showSdkToast(`Install failed: desktop bridge unavailable. Reinstall T3 Pro.`);
+            return;
+          }
+          applyPluginBundles(bundles);
+          rerenderActiveProPanel();
           showSdkToast(`Installed ${item.name}`);
         })
         .catch((err) => {
@@ -1335,6 +1390,34 @@ function wireProSettingsEvents(panel: HTMLElement): void {
     btn.addEventListener("click", () => {
       const id = btn.dataset.t3proPluginInfo;
       if (id) openPluginInfoModal(id);
+    });
+  });
+
+  panel.querySelectorAll<HTMLButtonElement>("[data-t3pro-plugin-update]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.t3proPluginUpdate;
+      const item = BROWSE_CATALOG.find((c) => c.id === id);
+      if (!item) return;
+      const remoteVersion = pluginRemoteVersions.get(item.id) ?? item.version;
+      btn.disabled = true;
+      btn.textContent = "Updating...";
+      void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", { ...item, version: remoteVersion })
+        .then((bundles) => {
+          if (!Array.isArray(bundles)) {
+            btn.disabled = false;
+            btn.textContent = "Update";
+            showSdkToast(`Update failed: desktop bridge unavailable.`);
+            return;
+          }
+          applyPluginBundles(bundles);
+          rerenderActiveProPanel();
+          showSdkToast(`Updated ${item.name} to v${remoteVersion}`);
+        })
+        .catch((err) => {
+          btn.disabled = false;
+          btn.textContent = "Update";
+          showSdkToast(`Update failed: ${String(err)}`);
+        });
     });
   });
 
@@ -1374,6 +1457,36 @@ function wireProSettingsEvents(panel: HTMLElement): void {
 
   panel.querySelector('[data-t3pro-action="open-add-plugin"]')?.addEventListener("click", () => {
     openAddPluginModal();
+  });
+
+  panel.querySelector<HTMLButtonElement>('[data-t3pro-action="check-update"]')?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+    void invokeMain<{ version?: string; currentVersion?: string; channel?: string; updateAvailable?: boolean; error?: string } | null>("t3pro:checkUpdates")
+      .then((data) => {
+        if (data === undefined) {
+          showSdkToast("Desktop bridge unavailable. Restart or reinstall T3 Pro.");
+          return;
+        }
+        if (!data?.version) {
+          showSdkToast(data?.error ? `Update check failed: ${data.error}` : "Could not check for updates.");
+          return;
+        }
+        if (data.updateAvailable) {
+          showSdkToast(`Update available: v${data.version} (${data.channel ?? "stable"}) — launching updater...`);
+          void invokeMain("t3pro:applyUpdate", { channel: data.channel });
+        } else {
+          showSdkToast(`Up to date (v${data.version}, ${data.channel ?? "stable"})`);
+        }
+      })
+      .catch((err) => {
+        showSdkToast(`Update check failed: ${String(err)}`);
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = "Check for Updates";
+      });
   });
 
   panel.querySelector('[data-t3pro-action="bind-plugins-shortcut"]')?.addEventListener("click", () => {
@@ -1826,7 +1939,7 @@ function applyPluginBundles(bundles: UiNode[]): void {
       settings: { ...(b.settings ?? {}) },
     };
   });
-  if (merged.length > 0) savePlugins(merged);
+  savePlugins(merged);
 
   for (const cleanup of activeClientCleanups.values()) {
     try { cleanup(); } catch {}
@@ -1844,8 +1957,17 @@ function applyPluginBundles(bundles: UiNode[]): void {
       }
       if (typeof b.clientCode === "string" && b.clientCode.trim()) {
         const cleaned = b.clientCode.replace(/export\s+default\s+/g, "return ");
-        const factory = new Function("ctx", cleaned);
-        const mod = factory(ctx);
+        const modReg = (window as unknown as { __t3proPluginModules?: Record<string, unknown> }).__t3proPluginModules
+          ?? ((window as unknown as { __t3proPluginModules: Record<string, unknown> }).__t3proPluginModules = {});
+        delete modReg[id];
+        const script = document.createElement("script");
+        script.textContent = `(function(){try{var fn=function(ctx){\n${cleaned}\n};window.__t3proPluginModules[${JSON.stringify(id)}]=fn;}catch(e){window.__t3proPluginModules[${JSON.stringify(id)}]=e;}})();`;
+        document.head.appendChild(script);
+        script.remove();
+        const loaded = modReg[id];
+        delete modReg[id];
+        if (loaded instanceof Error) throw loaded;
+        const mod = typeof loaded === "function" ? (loaded as (c: unknown) => any)(ctx) : null;
         if (mod && typeof mod.onLoad === "function") {
           if (Array.isArray(mod.settingsSchema)) {
             ctx.ui.registerSettingsSchema(mod.settingsSchema, (action) => mod.onSettingsAction?.(action, ctx));

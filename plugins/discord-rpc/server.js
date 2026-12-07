@@ -9,21 +9,21 @@ const DEFAULT_CLIENT_ID = "1576331737800245309";
 const DEFAULT_LARGE_ICON = "";
 
 const FILE_ICON_MAP = {
-  ts: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/typescript/typescript-original.png",
-  tsx: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/react/react-original.png",
-  js: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/javascript/javascript-original.png",
-  jsx: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/react/react-original.png",
-  py: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/python/python-original.png",
-  rs: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/rust/rust-original.png",
-  go: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/go/go-original-wordmark.png",
-  json: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/json/json-original.png",
-  md: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/markdown/markdown-original.png",
-  css: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/css3/css3-original.png",
-  html: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/html5/html5-original.png",
-  sh: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/bash/bash-original.png",
-  ps1: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/powershell/powershell-original.png",
-  yml: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/yaml/yaml-original.png",
-  yaml: "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/yaml/yaml-original.png",
+  ts: "https://img.icons8.com/color/96/typescript.png",
+  tsx: "https://img.icons8.com/color/96/react-native.png",
+  js: "https://img.icons8.com/color/96/javascript--v1.png",
+  jsx: "https://img.icons8.com/color/96/react-native.png",
+  py: "https://img.icons8.com/color/96/python--v1.png",
+  rs: "https://img.icons8.com/external-tal-revivo-color-tal-revivo/96/external-rust-is-a-multi-paradigm-system-programming-language-logo-color-tal-revivo.png",
+  go: "https://img.icons8.com/color/96/golang.png",
+  json: "https://img.icons8.com/color/96/json--v1.png",
+  md: "https://img.icons8.com/color/96/markdown.png",
+  css: "https://img.icons8.com/color/96/css3.png",
+  html: "https://img.icons8.com/color/96/html-5--v1.png",
+  sh: "https://img.icons8.com/color/96/bash.png",
+  ps1: "https://img.icons8.com/color/96/powershell.png",
+  yml: "https://img.icons8.com/color/96/yaml.png",
+  yaml: "https://img.icons8.com/color/96/yaml.png",
 };
 
 function encodeFrame(opcode, payload) {
