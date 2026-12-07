@@ -3537,13 +3537,15 @@ index ed91db385f..6781d53223 100644
    onTrackpadScrollEnd: (listener: () => void) => () => void;
    /**
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index b06b5e3e19..713610444a 100644
+index b06b5e3e19..97ad277420 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
-@@ -566,6 +566,54 @@ export const ProjectWriteFileResult = Schema.Struct({
+@@ -566,6 +566,56 @@ export const ProjectWriteFileResult = Schema.Struct({
  });
  export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
  
++const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = 512;
++
 +export const ProjectCreateDirectoryInput = Schema.Struct({
 +  cwd: TrimmedNonEmptyString,
 +  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
