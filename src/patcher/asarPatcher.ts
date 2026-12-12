@@ -469,7 +469,7 @@ try {
       if (typeof root !== "string" || !root.trim()) throw new Error("Invalid workspace root");
       const realRoot = fs.realpathSync(root);
       const parsed = path.parse(realRoot);
-      if (realRoot === parsed.root || /^([a-z]:\\windows|\/etc|\/usr|\/system)$/i.test(realRoot)) {
+      if (realRoot === parsed.root || new RegExp("^([a-z]:\\\\windows|/etc|/usr|/system)$", "i").test(realRoot)) {
         throw new Error("Refusing system/drive root");
       }
       const cleanRel = typeof relPath === "string" ? relPath : "";
