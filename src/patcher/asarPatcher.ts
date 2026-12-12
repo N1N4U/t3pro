@@ -492,7 +492,7 @@ try {
         .filter((e) => e.name !== ".git" && e.name !== "node_modules")
         .map((e) => ({
           name: e.name,
-          path: path.relative(realRoot, path.join(target, e.name)).replace(/\\/g, "/"),
+          path: path.relative(realRoot, path.join(target, e.name)).split(path.sep).join("/"),
           kind: e.isDirectory() ? "directory" : "file",
         }))
         .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1));
