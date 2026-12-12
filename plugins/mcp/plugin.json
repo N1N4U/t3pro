@@ -1,0 +1,71 @@
+{
+  "id": "mcp",
+  "name": "MCP Bridge",
+  "version": "1.0.0",
+  "description": "LocalBridge MCP server for T3 Code: expose your active workspace over HTTP/HTTPS (ngrok or Cloudflare) to Claude, ChatGPT, and Gemini.",
+  "author": "n1n4u",
+  "homepage": "https://github.com/N1N4U/t3pro",
+  "tags": ["AI & Agents", "Developer", "Utilities"],
+  "entry": {
+    "server": "server.js",
+    "client": "ui.js"
+  },
+  "permissions": [
+    "threads:read",
+    "projects:read",
+    "workspace:read",
+    "filesystem:read",
+    "filesystem:write",
+    "network:outbound",
+    "ui:mount",
+    "commands:register"
+  ],
+  "settings": {
+    "autoStart": {
+      "type": "boolean",
+      "default": false,
+      "label": "Auto-Start MCP Server"
+    },
+    "port": {
+      "type": "number",
+      "default": 3847,
+      "label": "Local Port"
+    },
+    "requireAuth": {
+      "type": "boolean",
+      "default": true,
+      "label": "Require Authentication Token"
+    },
+    "authToken": {
+      "type": "string",
+      "default": "",
+      "label": "MCP Authentication Token"
+    },
+    "allowAll": {
+      "type": "boolean",
+      "default": true,
+      "label": "Allow All Tools (No Prompt)"
+    },
+    "publicProvider": {
+      "type": "select",
+      "default": "none",
+      "label": "Public Tunnel Provider",
+      "options": ["none", "ngrok", "cloudflare"]
+    },
+    "ngrokAuthtoken": {
+      "type": "string",
+      "default": "",
+      "label": "ngrok Authtoken"
+    },
+    "ngrokDomain": {
+      "type": "string",
+      "default": "",
+      "label": "ngrok Reserved Domain"
+    },
+    "cloudflaredPath": {
+      "type": "string",
+      "default": "cloudflared",
+      "label": "cloudflared Executable Path"
+    }
+  }
+}
