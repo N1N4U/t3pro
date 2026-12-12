@@ -1171,7 +1171,12 @@ function openPluginSettingsModal(pluginId: string): void {
           )}
         </div>
       </div>
-      <div style="display: flex; justify-content: flex-end;">
+      <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        ${
+          BROWSE_CATALOG.some((c) => c.id === plugin.id) || plugin.links?.repository || plugin.links?.homepage
+            ? `<button type="button" class="t3pro-native-btn" data-t3pro-plugin-reinstall>Reinstall</button>`
+            : ""
+        }
         <button type="button" class="t3pro-native-btn" data-t3pro-modal-close>Done</button>
       </div>
     </div>
@@ -1183,6 +1188,45 @@ function openPluginSettingsModal(pluginId: string): void {
     if (e.target === backdrop) close();
   });
   backdrop.querySelectorAll("[data-t3pro-modal-close]").forEach((el) => el.addEventListener("click", close));
+
+  backdrop.querySelector<HTMLButtonElement>("[data-t3pro-plugin-reinstall]")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const catalogItem = BROWSE_CATALOG.find((c) => c.id === plugin.id);
+    if (catalogItem) {
+      btn.disabled = true;
+      btn.textContent = "Reinstalling...";
+      void invokeMain<UiNode[]>("t3pro:plugins:installCatalog", catalogItem)
+        .then((bundles) => {
+          if (!Array.isArray(bundles)) {
+            btn.disabled = false;
+            btn.textContent = "Reinstall";
+            showSdkToast("Reinstall failed: desktop bridge unavailable.");
+            return;
+          }
+          applyPluginBundles(bundles);
+          rerenderActiveProPanel();
+          close();
+          showSdkToast(`Reinstalled ${plugin.name}`);
+        })
+        .catch((err) => {
+          btn.disabled = false;
+          btn.textContent = "Reinstall";
+          showSdkToast(`Reinstall failed: ${String(err)}`);
+        });
+      return;
+    }
+    const repoUrl = plugin.links?.repository || plugin.links?.homepage;
+    if (repoUrl) {
+      btn.disabled = true;
+      btn.textContent = "Reinstalling...";
+      window.dispatchEvent(new CustomEvent("t3pro:pluginCloneGit", { detail: { url: repoUrl } }));
+      setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = "Reinstall";
+        showSdkToast(`Reinstall triggered for ${plugin.name}`);
+      }, 1000);
+    }
+  });
 
   backdrop.querySelectorAll<HTMLButtonElement>("[data-t3pro-switch]").forEach((btn) => {
     btn.addEventListener("click", () => {
