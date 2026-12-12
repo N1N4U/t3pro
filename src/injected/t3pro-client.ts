@@ -124,32 +124,55 @@ interface CatalogPluginItem {
   files: string[];
 }
 
-const BROWSE_CATALOG: CatalogPluginItem[] = [
-  {
-    id: "discord-rpc",
-    name: "Discord Rich Presence",
-    description: "Broadcast live T3 Code workspace, thread, file editing, and AI activity on Discord.",
-    version: "1.1.0",
-    author: "n1n4u",
-    tier: "official",
-    tags: ["Presence", "Utilities"],
-    repoUrl: "https://github.com/N1N4U/t3pro/tree/main/plugins/discord-rpc",
-    rawBaseUrl: "https://raw.githubusercontent.com/N1N4U/t3pro/main/plugins/discord-rpc",
-    files: ["plugin.json", "README.md", "server.js", "ui.js"],
-  },
-  {
-    id: "mcp",
-    name: "MCP Bridge",
-    description: "LocalBridge HTTP MCP server exposing your active workspace (files, git, terminal) to Claude, ChatGPT, and Gemini.",
-    version: "1.0.0",
-    author: "n1n4u",
-    tier: "official",
-    tags: ["AI & Agents", "Developer", "Utilities"],
-    repoUrl: "https://github.com/N1N4U/t3pro/tree/main/plugins/mcp",
-    rawBaseUrl: "https://raw.githubusercontent.com/N1N4U/t3pro/main/plugins/mcp",
-    files: ["plugin.json", "README.md", "server.js", "ui.js"],
-  },
-];
+let BROWSE_CATALOG: CatalogPluginItem[] = [];
+let browseCatalogFetched = false;
+
+async function fetchBrowseCatalog(force = false): Promise<void> {
+  if (browseCatalogFetched && !force) return;
+  browseCatalogFetched = true;
+  try {
+    const res = await fetch("https://api.github.com/repos/N1N4U/t3pro/contents/plugins?ref=main", {
+      cache: "no-store",
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return;
+    const entries = (await res.json()) as Array<{ name: string; type: string }>;
+    const dirs = entries.filter((e) => e.type === "dir");
+    const items = await Promise.all(
+      dirs.map(async (dir): Promise<CatalogPluginItem | null> => {
+        try {
+          const rawBaseUrl = `https://raw.githubusercontent.com/N1N4U/t3pro/main/plugins/${dir.name}`;
+          const mRes = await fetch(`${rawBaseUrl}/plugin.json?t=${Date.now()}`, { cache: "no-store" });
+          if (!mRes.ok) return null;
+          const m = (await mRes.json()) as Record<string, unknown>;
+          const entry = (m.entry ?? {}) as Record<string, string | undefined>;
+          const files = ["plugin.json", "README.md", entry.server, entry.client, entry.theme].filter(
+            (f): f is string => typeof f === "string" && f.length > 0,
+          );
+          return {
+            id: String(m.id ?? dir.name),
+            name: String(m.name ?? dir.name),
+            description: String(m.description ?? ""),
+            version: String(m.version ?? "1.0.0"),
+            author: String(m.author ?? "n1n4u"),
+            tier: "official",
+            tags: Array.isArray(m.tags) ? (m.tags as PluginTag[]) : ["Utilities"],
+            repoUrl: `https://github.com/N1N4U/t3pro/tree/main/plugins/${dir.name}`,
+            rawBaseUrl,
+            files: [...new Set(files)],
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const valid = items.filter((i): i is CatalogPluginItem => i !== null);
+    if (valid.length > 0) {
+      BROWSE_CATALOG = valid;
+      rerenderActiveProPanel();
+    }
+  } catch {}
+}
 
 const pluginRemoteVersions = new Map<string, string>();
 let pluginUpdateCheckStarted = false;
@@ -1470,6 +1493,7 @@ function wireProSettingsEvents(panel: HTMLElement): void {
 
   panel.querySelector('[data-t3pro-action="refresh-plugins"]')?.addEventListener("click", async () => {
     pluginUpdateCheckStarted = false;
+    await fetchBrowseCatalog(true);
     void checkPluginUpdates();
     await syncPluginsFromHost();
     rerenderActiveProPanel();
@@ -2012,6 +2036,7 @@ function applyPluginBundles(bundles: UiNode[]): void {
 }
 
 async function syncPluginsFromHost(retries = 5): Promise<void> {
+  void fetchBrowseCatalog();
   const bundles = await invokeMain<UiNode[]>("t3pro:plugins:list");
   if (Array.isArray(bundles)) {
     applyPluginBundles(bundles);
