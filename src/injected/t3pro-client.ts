@@ -2090,7 +2090,10 @@ function initT3ProClient(): void {
         force: true,
       });
     });
+    let updateNotifiedOnce = false;
     window.addEventListener("t3pro:updateAvailable", (event) => {
+      if (updateNotifiedOnce) return;
+      updateNotifiedOnce = true;
       const detail = (event as CustomEvent<{ version?: string; notes?: string }>).detail;
       void sendNativeNotification({
         category: "t3ProUpdates",
@@ -2098,7 +2101,6 @@ function initT3ProClient(): void {
         body: detail?.version
           ? `T3 Pro v${detail.version} is available.`
           : (detail?.notes ?? "A new T3 Pro update is available."),
-        force: true,
       });
     });
     window.addEventListener(
