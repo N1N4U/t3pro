@@ -2157,6 +2157,7 @@ function initT3ProClient(): void {
 
     const boot = () => {
       renderAll();
+      ensureCodeModeToggle();
       let scheduled = false;
       const observer = new MutationObserver(() => {
         if (scheduled) return;
@@ -2164,6 +2165,7 @@ function initT3ProClient(): void {
         requestAnimationFrame(() => {
           scheduled = false;
           renderAll();
+          ensureCodeModeToggle();
         });
       });
       observer.observe(document.body, { childList: true, subtree: true });
@@ -2174,6 +2176,281 @@ function initT3ProClient(): void {
     } else {
       boot();
     }
+  }
+}
+
+interface FsEntry {
+  name: string;
+  path: string;
+  kind: "directory" | "file";
+}
+
+let codeModeActive = false;
+let codeModeRoot = "";
+let codeModeEntries: FsEntry[] = [];
+let codeModeExpanded = new Set<string>();
+let codeModeOpenTabs: { path: string; name: string; content: string; dirty: boolean }[] = [];
+let codeModeActiveTab = "";
+let codeModeClipboard: { mode: "cut" | "copy"; path: string } | null = null;
+let codeModeSaveTimer: number | null = null;
+
+function detectCodeModeRoot(): string {
+  try {
+    const saved = localStorage.getItem("t3pro.codeModeRoot");
+    if (saved) return saved;
+  } catch {}
+  return codeModeRoot;
+}
+
+function ensureCodeModeToggle(): void {
+  if (document.getElementById("t3pro-codemode-toggle")) return;
+  const wrap = document.createElement("div");
+  wrap.id = "t3pro-codemode-toggle";
+  wrap.className = "t3pro-codemode-toggle";
+  const syncBtns = () => {
+    wrap.innerHTML = `
+      <button type="button" data-mode="chat" class="${!codeModeActive ? "is-active" : ""}">Chat</button>
+      <button type="button" data-mode="code" class="${codeModeActive ? "is-active" : ""}">Code</button>
+    `;
+    wrap.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+      b.addEventListener("click", () => {
+        codeModeActive = b.dataset.mode === "code";
+        syncBtns();
+        renderCodeModeOverlay();
+      });
+    });
+  };
+  syncBtns();
+  document.body.appendChild(wrap);
+}
+
+async function loadCodeModeDir(relPath = "."): Promise<FsEntry[]> {
+  if (!codeModeRoot) return [];
+  const res = await invokeMain<FsEntry[]>("t3pro:fs:readDir", { root: codeModeRoot, relPath });
+  return Array.isArray(res) ? res : [];
+}
+
+async function openCodeModeFile(relPath: string, name: string): Promise<void> {
+  const existing = codeModeOpenTabs.find((t) => t.path === relPath);
+  if (existing) {
+    codeModeActiveTab = relPath;
+    renderCodeModeOverlay();
+    return;
+  }
+  const content = await invokeMain<string>("t3pro:fs:readFile", { root: codeModeRoot, relPath });
+  codeModeOpenTabs.push({ path: relPath, name, content: typeof content === "string" ? content : "", dirty: false });
+  codeModeActiveTab = relPath;
+  renderCodeModeOverlay();
+}
+
+function showCodeModeCtxMenu(x: number, y: number, entry: FsEntry | null): void {
+  document.getElementById("t3pro-codemode-ctx")?.remove();
+  const menu = document.createElement("div");
+  menu.id = "t3pro-codemode-ctx";
+  menu.className = "t3pro-codemode-ctx";
+  menu.style.left = `${Math.min(x, window.innerWidth - 180)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - 260)}px`;
+  const baseDir = entry ? (entry.kind === "directory" ? entry.path : entry.path.split("/").slice(0, -1).join("/") || ".") : ".";
+  const addBtn = (label: string, fn: () => void | Promise<void>) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      menu.remove();
+      void fn();
+    });
+    menu.appendChild(b);
+  };
+  addBtn("New File...", async () => {
+    const name = prompt("New file name:");
+    if (!name) return;
+    const rel = baseDir === "." ? name : `${baseDir}/${name}`;
+    await invokeMain("t3pro:fs:createFile", { root: codeModeRoot, relPath: rel });
+    codeModeEntries = await loadCodeModeDir(".");
+    await openCodeModeFile(rel, name);
+  });
+  addBtn("New Folder...", async () => {
+    const name = prompt("New folder name:");
+    if (!name) return;
+    const rel = baseDir === "." ? name : `${baseDir}/${name}`;
+    await invokeMain("t3pro:fs:mkdir", { root: codeModeRoot, relPath: rel });
+    codeModeEntries = await loadCodeModeDir(".");
+    renderCodeModeOverlay();
+  });
+  if (entry) {
+    addBtn("Rename...", async () => {
+      const next = prompt("Rename to:", entry.name);
+      if (!next || next === entry.name) return;
+      const newRel = baseDir === "." ? next : `${baseDir}/${next}`;
+      await invokeMain("t3pro:fs:rename", { root: codeModeRoot, oldRelPath: entry.path, newRelPath: newRel });
+      codeModeEntries = await loadCodeModeDir(".");
+      renderCodeModeOverlay();
+    });
+    addBtn("Cut", () => { codeModeClipboard = { mode: "cut", path: entry.path }; });
+    addBtn("Copy", () => { codeModeClipboard = { mode: "copy", path: entry.path }; });
+    addBtn("Duplicate", async () => {
+      const extIdx = entry.name.lastIndexOf(".");
+      const dupName = extIdx > 0 ? `${entry.name.slice(0, extIdx)}-copy${entry.name.slice(extIdx)}` : `${entry.name}-copy`;
+      const dest = baseDir === "." ? dupName : `${baseDir}/${dupName}`;
+      await invokeMain("t3pro:fs:copy", { root: codeModeRoot, srcRelPath: entry.path, destRelPath: dest });
+      codeModeEntries = await loadCodeModeDir(".");
+      renderCodeModeOverlay();
+    });
+    addBtn("Delete", async () => {
+      if (!confirm(`Delete ${entry.name}?`)) return;
+      await invokeMain("t3pro:fs:delete", { root: codeModeRoot, relPath: entry.path });
+      codeModeOpenTabs = codeModeOpenTabs.filter((t) => t.path !== entry.path);
+      codeModeEntries = await loadCodeModeDir(".");
+      renderCodeModeOverlay();
+    });
+  }
+  if (codeModeClipboard) {
+    addBtn("Paste", async () => {
+      if (!codeModeClipboard) return;
+      const name = codeModeClipboard.path.split("/").pop() || "pasted";
+      const dest = baseDir === "." ? name : `${baseDir}/${name}`;
+      if (codeModeClipboard.mode === "cut") {
+        await invokeMain("t3pro:fs:rename", { root: codeModeRoot, oldRelPath: codeModeClipboard.path, newRelPath: dest });
+        codeModeClipboard = null;
+      } else {
+        await invokeMain("t3pro:fs:copy", { root: codeModeRoot, srcRelPath: codeModeClipboard.path, destRelPath: dest });
+      }
+      codeModeEntries = await loadCodeModeDir(".");
+      renderCodeModeOverlay();
+    });
+  }
+  addBtn("Open in Terminal", async () => {
+    await invokeMain("t3pro:fs:openTerminal", { root: codeModeRoot, relPath: baseDir });
+  });
+  document.body.appendChild(menu);
+  const close = (ev: MouseEvent) => {
+    if (!menu.contains(ev.target as Node)) {
+      menu.remove();
+      document.removeEventListener("mousedown", close);
+    }
+  };
+  setTimeout(() => document.addEventListener("mousedown", close), 0);
+}
+
+function renderCodeModeOverlay(): void {
+  const existing = document.getElementById("t3pro-code-mode-overlay");
+  if (!codeModeActive) {
+    existing?.remove();
+    return;
+  }
+  if (!codeModeRoot) codeModeRoot = detectCodeModeRoot();
+  const rootEl = existing || document.createElement("div");
+  rootEl.id = "t3pro-code-mode-overlay";
+  rootEl.className = "t3pro-codemode-overlay";
+  const activeTab = codeModeOpenTabs.find((t) => t.path === codeModeActiveTab) || null;
+  rootEl.innerHTML = `
+    <div class="t3pro-codemode-sidebar">
+      <div class="t3pro-codemode-sidebar-head">
+        <input class="t3pro-codemode-root-input" id="t3pro-cm-root" placeholder="Workspace path (e.g. D:\\Project)" value="${codeModeRoot.replace(/"/g, "&quot;")}" />
+        <button type="button" class="t3pro-icon-btn" id="t3pro-cm-load">Go</button>
+      </div>
+      <div class="t3pro-codemode-tree" id="t3pro-cm-tree">
+        ${
+          codeModeEntries.length > 0
+            ? codeModeEntries
+                .map(
+                  (e) => `<div class="t3pro-codemode-item ${e.path === codeModeActiveTab ? "is-selected" : ""}" data-path="${e.path}" data-kind="${e.kind}" data-name="${e.name}">
+                    <span>${e.kind === "directory" ? "📁" : "📄"}</span>
+                    <span>${e.name}</span>
+                  </div>`,
+                )
+                .join("")
+            : `<div style="padding:10px;opacity:0.6;font-size:12px;">Enter a workspace path above and click Go.</div>`
+        }
+      </div>
+    </div>
+    <div class="t3pro-codemode-main">
+      <div class="t3pro-codemode-tabs">
+        ${codeModeOpenTabs
+          .map(
+            (t) => `<div class="t3pro-codemode-tab ${t.path === codeModeActiveTab ? "is-active" : ""}" data-tab="${t.path}">
+              <span>${t.name}${t.dirty ? " •" : ""}</span>
+              <span data-close-tab="${t.path}" style="opacity:0.6;padding:0 2px;">✕</span>
+            </div>`,
+          )
+          .join("")}
+      </div>
+      ${
+        activeTab
+          ? `<textarea class="t3pro-codemode-editor" id="t3pro-cm-editor" spellcheck="false"></textarea>`
+          : `<div style="flex:1;display:flex;align-items:center;justify-content:center;opacity:0.5;font-size:13px;">Select a file from the explorer or right-click to create one.</div>`
+      }
+    </div>
+  `;
+  if (!existing) document.body.appendChild(rootEl);
+
+  const rootInput = rootEl.querySelector<HTMLInputElement>("#t3pro-cm-root");
+  rootEl.querySelector("#t3pro-cm-load")?.addEventListener("click", async () => {
+    const val = rootInput?.value.trim() || "";
+    if (!val) return;
+    codeModeRoot = val;
+    try { localStorage.setItem("t3pro.codeModeRoot", val); } catch {}
+    codeModeEntries = await loadCodeModeDir(".");
+    renderCodeModeOverlay();
+  });
+
+  const tree = rootEl.querySelector("#t3pro-cm-tree");
+  tree?.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    const itemEl = (ev.target as HTMLElement).closest<HTMLElement>(".t3pro-codemode-item");
+    const entry = itemEl
+      ? { path: itemEl.dataset.path || "", kind: (itemEl.dataset.kind as "directory" | "file") || "file", name: itemEl.dataset.name || "" }
+      : null;
+    showCodeModeCtxMenu((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, entry);
+  });
+
+  tree?.querySelectorAll<HTMLElement>(".t3pro-codemode-item").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const p = el.dataset.path || "";
+      const k = el.dataset.kind;
+      const n = el.dataset.name || "";
+      if (k === "file") {
+        await openCodeModeFile(p, n);
+      } else {
+        const sub = await loadCodeModeDir(p);
+        const idx = codeModeEntries.findIndex((e) => e.path === p);
+        if (idx >= 0 && !codeModeExpanded.has(p)) {
+          codeModeExpanded.add(p);
+          codeModeEntries.splice(idx + 1, 0, ...sub.map((s) => ({ ...s, name: `  ${s.name}` })));
+          renderCodeModeOverlay();
+        }
+      }
+    });
+  });
+
+  rootEl.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      const closeTarget = (ev.target as HTMLElement).closest<HTMLElement>("[data-close-tab]");
+      if (closeTarget) {
+        const cp = closeTarget.dataset.closeTab || "";
+        codeModeOpenTabs = codeModeOpenTabs.filter((t) => t.path !== cp);
+        if (codeModeActiveTab === cp) codeModeActiveTab = codeModeOpenTabs[0]?.path || "";
+        renderCodeModeOverlay();
+        return;
+      }
+      codeModeActiveTab = el.dataset.tab || "";
+      renderCodeModeOverlay();
+    });
+  });
+
+  const editor = rootEl.querySelector<HTMLTextAreaElement>("#t3pro-cm-editor");
+  if (editor && activeTab) {
+    editor.value = activeTab.content;
+    editor.addEventListener("input", () => {
+      activeTab.content = editor.value;
+      activeTab.dirty = true;
+      if (codeModeSaveTimer) window.clearTimeout(codeModeSaveTimer);
+      codeModeSaveTimer = window.setTimeout(async () => {
+        await invokeMain("t3pro:fs:writeFile", { root: codeModeRoot, relPath: activeTab.path, contents: activeTab.content });
+        activeTab.dirty = false;
+        renderCodeModeOverlay();
+      }, 1000);
+    });
   }
 }
 

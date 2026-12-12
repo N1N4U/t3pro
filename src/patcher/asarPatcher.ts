@@ -465,6 +465,98 @@ try {
       if (electron.shell) await electron.shell.openPath(pluginsDir);
       return pluginsDir;
     });
+    const assertInsideRoot = (root, relPath) => {
+      if (typeof root !== "string" || !root.trim()) throw new Error("Invalid workspace root");
+      const realRoot = fs.realpathSync(root);
+      const parsed = path.parse(realRoot);
+      if (realRoot === parsed.root || /^([a-z]:\\windows|\/etc|\/usr|\/system)$/i.test(realRoot)) {
+        throw new Error("Refusing system/drive root");
+      }
+      const cleanRel = typeof relPath === "string" ? relPath : "";
+      const target = path.resolve(realRoot, cleanRel);
+      if (target !== realRoot && !target.startsWith(realRoot + path.sep)) {
+        throw new Error("Path escapes workspace root");
+      }
+      if (fs.existsSync(target)) {
+        const realTarget = fs.realpathSync(target);
+        if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+          throw new Error("Symlink escapes workspace root");
+        }
+      }
+      return { realRoot, target };
+    };
+    electron.ipcMain.handle("t3pro:fs:readDir", async (_e, { root, relPath }) => {
+      const { realRoot, target } = assertInsideRoot(root, relPath || ".");
+      const entries = fs.readdirSync(target, { withFileTypes: true });
+      return entries
+        .filter((e) => e.name !== ".git" && e.name !== "node_modules")
+        .map((e) => ({
+          name: e.name,
+          path: path.relative(realRoot, path.join(target, e.name)).replace(/\\/g, "/"),
+          kind: e.isDirectory() ? "directory" : "file",
+        }))
+        .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1));
+    });
+    electron.ipcMain.handle("t3pro:fs:readFile", async (_e, { root, relPath }) => {
+      const { target } = assertInsideRoot(root, relPath);
+      return fs.readFileSync(target, "utf8");
+    });
+    electron.ipcMain.handle("t3pro:fs:writeFile", async (_e, { root, relPath, contents }) => {
+      const { target } = assertInsideRoot(root, relPath);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, typeof contents === "string" ? contents : "", "utf8");
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:createFile", async (_e, { root, relPath }) => {
+      const { target } = assertInsideRoot(root, relPath);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (!fs.existsSync(target)) fs.writeFileSync(target, "", "utf8");
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:mkdir", async (_e, { root, relPath }) => {
+      const { target } = assertInsideRoot(root, relPath);
+      fs.mkdirSync(target, { recursive: true });
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:rename", async (_e, { root, oldRelPath, newRelPath }) => {
+      const src = assertInsideRoot(root, oldRelPath);
+      const dst = assertInsideRoot(root, newRelPath);
+      fs.mkdirSync(path.dirname(dst.target), { recursive: true });
+      fs.renameSync(src.target, dst.target);
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:delete", async (_e, { root, relPath }) => {
+      const { realRoot, target } = assertInsideRoot(root, relPath);
+      if (target === realRoot) throw new Error("Cannot delete workspace root");
+      fs.rmSync(target, { recursive: true, force: true });
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:copy", async (_e, { root, srcRelPath, destRelPath }) => {
+      const src = assertInsideRoot(root, srcRelPath);
+      const dst = assertInsideRoot(root, destRelPath);
+      fs.mkdirSync(path.dirname(dst.target), { recursive: true });
+      fs.cpSync(src.target, dst.target, { recursive: true });
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:fs:openTerminal", async (_e, { root, relPath }) => {
+      const { target } = assertInsideRoot(root, relPath || ".");
+      const dir = fs.statSync(target).isDirectory() ? target : path.dirname(target);
+      if (process.platform === "win32") {
+        cp.spawn("cmd.exe", ["/c", "start", "powershell.exe", "-NoExit", "-Command", "Set-Location -LiteralPath '" + dir.replace(/'/g, "''") + "'"], { detached: true, stdio: "ignore" }).unref();
+      } else if (process.platform === "darwin") {
+        cp.spawn("open", ["-a", "Terminal", dir], { detached: true, stdio: "ignore" }).unref();
+      } else {
+        cp.spawn("x-terminal-emulator", [], { cwd: dir, detached: true, stdio: "ignore" }).unref();
+      }
+      return true;
+    });
+    electron.ipcMain.handle("t3pro:notify", async (_e, { title, body }) => {
+      if (electron.Notification && electron.Notification.isSupported()) {
+        new electron.Notification({ title: String(title || "T3 Pro"), body: String(body || "") }).show();
+        return true;
+      }
+      return false;
+    });
     electron.ipcMain.handle("t3pro:openExternal", async (_e, url) => {
       if (electron.shell && typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))) {
         await electron.shell.openExternal(url);
