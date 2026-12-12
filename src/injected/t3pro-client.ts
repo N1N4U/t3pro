@@ -137,6 +137,18 @@ const BROWSE_CATALOG: CatalogPluginItem[] = [
     rawBaseUrl: "https://raw.githubusercontent.com/N1N4U/t3pro/main/plugins/discord-rpc",
     files: ["plugin.json", "README.md", "server.js", "ui.js"],
   },
+  {
+    id: "mcp",
+    name: "MCP Bridge",
+    description: "LocalBridge HTTP MCP server exposing your active workspace (files, git, terminal) to Claude, ChatGPT, and Gemini.",
+    version: "1.0.0",
+    author: "n1n4u",
+    tier: "official",
+    tags: ["AI & Agents", "Developer", "Utilities"],
+    repoUrl: "https://github.com/N1N4U/t3pro/tree/main/plugins/mcp",
+    rawBaseUrl: "https://raw.githubusercontent.com/N1N4U/t3pro/main/plugins/mcp",
+    files: ["plugin.json", "README.md", "server.js", "ui.js"],
+  },
 ];
 
 const pluginRemoteVersions = new Map<string, string>();
@@ -458,6 +470,7 @@ function renderProSettingsBody(tab: ProTab): string {
               </div>
             </div>
             <div class="t3pro-plugins-actions">
+              <button type="button" class="t3pro-native-btn" data-t3pro-action="refresh-plugins" title="Refresh plugins and catalog">↻ Refresh</button>
               <button type="button" class="t3pro-add-plugin-btn" data-t3pro-action="open-add-plugin">+ Add Plugin</button>
             </div>
           </div>
@@ -1453,6 +1466,14 @@ function wireProSettingsEvents(panel: HTMLElement): void {
       else pluginSelectedTags.delete(tag);
       rerenderActiveProPanel();
     });
+  });
+
+  panel.querySelector('[data-t3pro-action="refresh-plugins"]')?.addEventListener("click", async () => {
+    pluginUpdateCheckStarted = false;
+    void checkPluginUpdates();
+    await syncPluginsFromHost();
+    rerenderActiveProPanel();
+    showSdkToast("Plugins refreshed.");
   });
 
   panel.querySelector('[data-t3pro-action="open-add-plugin"]')?.addEventListener("click", () => {
