@@ -1172,11 +1172,7 @@ function openPluginSettingsModal(pluginId: string): void {
         </div>
       </div>
       <div style="display: flex; justify-content: flex-end; gap: 8px;">
-        ${
-          BROWSE_CATALOG.some((c) => c.id === plugin.id) || plugin.links?.repository || plugin.links?.homepage
-            ? `<button type="button" class="t3pro-native-btn" data-t3pro-plugin-reinstall>Reinstall</button>`
-            : ""
-        }
+        <button type="button" class="t3pro-native-btn" data-t3pro-plugin-reinstall>Reinstall</button>
         <button type="button" class="t3pro-native-btn" data-t3pro-modal-close>Done</button>
       </div>
     </div>
@@ -1215,7 +1211,7 @@ function openPluginSettingsModal(pluginId: string): void {
         });
       return;
     }
-    const repoUrl = plugin.links?.repository || plugin.links?.homepage;
+    const repoUrl = plugin.links?.repository || plugin.links?.homepage || prompt(`Enter Git repository URL to reinstall ${plugin.name}:`)?.trim();
     if (repoUrl) {
       btn.disabled = true;
       btn.textContent = "Reinstalling...";
