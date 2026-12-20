@@ -36,53 +36,20 @@ jobs:
       - name: Run T3 Pro tests
         run: pnpm test
 
-      - name: Prepare patched t3code dist
-        id: t3code_dist
-        env:
-          pnpm_config_manage_package_manager_versions: "false"
+      - name: Package release bundle
+        id: pkg
         run: |
           RELEASE_TAG="latest"
           if [ "${{ github.ref_name }}" = "dev" ]; then
             RELEASE_TAG="dev-latest"
           fi
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          TARGET_COMMIT=$(cat patches/t3code-commit.txt)
-          PATCH_HASH=$(sha256sum patches/t3code.patch | cut -c1-10)
-          DIST_ASSET="t3code-dist-${TARGET_COMMIT:0:7}-${PATCH_HASH}.tar.gz"
-          echo "dist_asset=${DIST_ASSET}" >> "$GITHUB_OUTPUT"
-          CACHE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/${DIST_ASSET}"
-          if curl -fsSL "$CACHE_URL" -o "$DIST_ASSET" 2>/dev/null; then
-            echo "Reusing cached ${DIST_ASSET}"
-          else
-            echo "Building patched t3code at ${TARGET_COMMIT}..."
-            git clone --filter=blob:none https://github.com/pingdotgg/t3code.git t3code-src
-            git -C t3code-src checkout "$TARGET_COMMIT"
-            git -C t3code-src apply --whitespace=nowarn ../patches/t3code.patch
-            pnpm --dir t3code-src install --frozen-lockfile
-            pnpm --dir t3code-src/apps/server exec vp pack
-            pnpm --dir t3code-src --filter @t3tools/web build
-            pnpm --dir t3code-src/apps/desktop exec vp pack
-            mkdir -p t3code-dist-stage/t3code/apps/server/dist
-            mkdir -p t3code-dist-stage/t3code/apps/web/dist
-            mkdir -p t3code-dist-stage/t3code/apps/desktop/dist-electron
-            cp -r t3code-src/apps/server/dist/. t3code-dist-stage/t3code/apps/server/dist/
-            cp -r t3code-src/apps/web/dist/. t3code-dist-stage/t3code/apps/web/dist/
-            cp -r t3code-src/apps/desktop/dist-electron/. t3code-dist-stage/t3code/apps/desktop/dist-electron/
-            find t3code-dist-stage -name "*.map" -delete
-            tar -czf "$DIST_ASSET" -C t3code-dist-stage .
-          fi
-
-      - name: Package release bundle
-        run: |
           mkdir -p release-stage
           cp -r dist package.json settings.json sdk plugins release-stage/
-          tar -xzf "${{ steps.t3code_dist.outputs.dist_asset }}" -C release-stage/
-          tar -czf t3pro-bundle.tar.gz -C release-stage .
-          (cd release-stage && zip -r ../t3pro-bundle.zip .)
           node -e '
             const pkg = require("./package.json");
             const fs = require("fs");
-            const tag = "${{ steps.t3code_dist.outputs.release_tag }}";
+            const tag = "${{ steps.pkg.outputs.release_tag }}";
             const isDev = tag === "dev-latest";
             const ver = isDev ? `${pkg.version}-dev-1.${process.env.GITHUB_RUN_NUMBER || "0"}` : pkg.version;
             const channel = isDev ? "dev" : "stable";
@@ -95,28 +62,13 @@ jobs:
               bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.tar.gz`
             }, null, 2));
           '
-
-      - name: Prune old t3code-dist assets from release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.t3code_dist.outputs.release_tag }}"
-          KEEP="${{ steps.t3code_dist.outputs.dist_asset }}"
-          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
-          for asset in $ASSETS; do
-            case "$asset" in
-              t3code-dist-*.tar.gz)
-                if [ "$asset" != "$KEEP" ]; then
-                  gh release delete-asset "$TAG" "$asset" --yes || true
-                fi
-                ;;
-            esac
-          done
+          tar -czf t3pro-bundle.tar.gz -C release-stage .
+          (cd release-stage && zip -r ../t3pro-bundle.zip .)
 
       - name: Publish rolling release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.t3code_dist.outputs.release_tag }}
+          tag_name: ${{ steps.pkg.outputs.release_tag }}
           name: ${{ github.ref_name == 'dev' && 'T3 Pro (Dev)' || 'T3 Pro' }}
           prerelease: ${{ github.ref_name == 'dev' }}
           make_latest: ${{ github.ref_name == 'main' }}
@@ -124,6 +76,5 @@ jobs:
             latest.json
             t3pro-bundle.tar.gz
             t3pro-bundle.zip
-            ${{ steps.t3code_dist.outputs.dist_asset }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
