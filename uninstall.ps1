@@ -11,9 +11,13 @@ Write-Host "  ------------------------------------------------------------" -For
 Write-Host ""
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$SourceDir = if (Test-Path (Join-Path $ScriptDir "package.json")) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
+$LocalPkgPath = Join-Path $ScriptDir "package.json"
+$IsT3ProDir = (Test-Path $LocalPkgPath) -and ((Get-Content $LocalPkgPath -Raw -ErrorAction SilentlyContinue) -match '"name"\s*:\s*"t3pro"')
+$SourceDir = if ($IsT3ProDir) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
+$SourcePkgPath = Join-Path $SourceDir "package.json"
+$HasSource = (Test-Path $SourcePkgPath) -and ((Get-Content $SourcePkgPath -Raw -ErrorAction SilentlyContinue) -match '"name"\s*:\s*"t3pro"')
 
-if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
+if (-not $HasSource) {
   $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro.zip"
   $ZipPath = Join-Path $env:TEMP "t3pro.zip"
   try {

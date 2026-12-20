@@ -29,8 +29,10 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $SourceDir = $ScriptDir
+$LocalPkgPath = Join-Path $SourceDir "package.json"
+$IsT3ProDir = (Test-Path $LocalPkgPath) -and ((Get-Content $LocalPkgPath -Raw -ErrorAction SilentlyContinue) -match '"name"\s*:\s*"t3pro"')
 
-if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
+if (-not $IsT3ProDir) {
   $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
   $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
   $RepoUrl = if ($env:T3PRO_REPO_URL) { $env:T3PRO_REPO_URL } else { "https://github.com/N1N4U/t3pro.git" }
