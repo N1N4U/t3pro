@@ -93,8 +93,8 @@ try {
   node dist/index.js install @args
   if ($LASTEXITCODE -ne 0) {
     Write-Host ""
-    Write-Host "  [!] Install did not complete. See error above." -ForegroundColor Red
-    exit $LASTEXITCODE
+    Write-Host "  [!] Install did not complete (exit $LASTEXITCODE). See error above." -ForegroundColor Red
+    if ($PSScriptRoot) { exit $LASTEXITCODE } else { return }
   }
 
   if ($t3ExePath -and (Test-Path $t3ExePath)) {

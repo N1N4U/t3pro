@@ -29,9 +29,15 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
 
 Push-Location $SourceDir
 try {
+  if (-not (Test-Path "node_modules")) {
+    Write-Host "  Installing dependencies..." -ForegroundColor DarkGray
+    npm install --omit=dev --silent
+    if ($LASTEXITCODE -ne 0) { throw "Dependency install failed (exit $LASTEXITCODE)." }
+  }
+
   if (-not (Test-Path "dist/index.js")) {
     npm run build --silent
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)." }
   }
 
   $hasMode = ($args -contains "--keep-config") -or ($args -contains "--purge")
@@ -61,8 +67,8 @@ try {
   node dist/index.js uninstall @extraArgs @args
   if ($LASTEXITCODE -ne 0) {
     Write-Host ""
-    Write-Host "  [!] Uninstall failed. See error above." -ForegroundColor Red
-    exit $LASTEXITCODE
+    Write-Host "  [!] Uninstall failed (exit $LASTEXITCODE). See error above." -ForegroundColor Red
+    if ($PSScriptRoot) { exit $LASTEXITCODE } else { return }
   }
 
   if ($t3ExePath -and (Test-Path $t3ExePath)) {

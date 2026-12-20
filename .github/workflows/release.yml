@@ -46,10 +46,10 @@ jobs:
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           mkdir -p release-stage
           cp -r dist package.json settings.json sdk plugins release-stage/
-          node -e '
+          RELEASE_TAG="$RELEASE_TAG" node -e '
             const pkg = require("./package.json");
             const fs = require("fs");
-            const tag = "${{ steps.pkg.outputs.release_tag }}";
+            const tag = process.env.RELEASE_TAG || "latest";
             const isDev = tag === "dev-latest";
             const ver = isDev ? `${pkg.version}-dev-1.${process.env.GITHUB_RUN_NUMBER || "0"}` : pkg.version;
             const channel = isDev ? "dev" : "stable";
