@@ -2271,6 +2271,7 @@ interface FsEntry {
   name: string;
   path: string;
   kind: "directory" | "file";
+  depth?: number;
 }
 
 let codeModeActive = false;
@@ -2281,6 +2282,7 @@ let codeModeOpenTabs: { path: string; name: string; content: string; dirty: bool
 let codeModeActiveTab = "";
 let codeModeClipboard: { mode: "cut" | "copy"; path: string } | null = null;
 let codeModeSaveTimer: number | null = null;
+let codeModeLoading = false;
 
 function detectCodeModeRoot(): string {
   try {
@@ -2305,6 +2307,17 @@ function ensureCodeModeToggle(): void {
         codeModeActive = b.dataset.mode === "code";
         syncBtns();
         renderCodeModeOverlay();
+        if (codeModeActive && codeModeRoot && codeModeEntries.length === 0 && !codeModeLoading) {
+          codeModeLoading = true;
+          void loadCodeModeDir(".")
+            .then((entries) => {
+              codeModeEntries = entries;
+              renderCodeModeOverlay();
+            })
+            .finally(() => {
+              codeModeLoading = false;
+            });
+        }
       });
     });
   };
@@ -2312,10 +2325,21 @@ function ensureCodeModeToggle(): void {
   document.body.appendChild(wrap);
 }
 
-async function loadCodeModeDir(relPath = "."): Promise<FsEntry[]> {
+async function loadCodeModeDir(relPath = ".", depth = 0): Promise<FsEntry[]> {
   if (!codeModeRoot) return [];
-  const res = await invokeMain<FsEntry[]>("t3pro:fs:readDir", { root: codeModeRoot, relPath });
-  return Array.isArray(res) ? res : [];
+  try {
+    const res = await invokeMain<FsEntry[]>("t3pro:fs:readDir", { root: codeModeRoot, relPath });
+    return Array.isArray(res) ? res.map((e) => ({ ...e, depth })) : [];
+  } catch (err) {
+    showSdkToast(`Code Mode error: ${String(err)}`);
+    return [];
+  }
+}
+
+async function refreshCodeModeTree(): Promise<void> {
+  codeModeExpanded.clear();
+  codeModeEntries = await loadCodeModeDir(".", 0);
+  renderCodeModeOverlay();
 }
 
 async function openCodeModeFile(relPath: string, name: string): Promise<void> {
@@ -2325,10 +2349,30 @@ async function openCodeModeFile(relPath: string, name: string): Promise<void> {
     renderCodeModeOverlay();
     return;
   }
-  const content = await invokeMain<string>("t3pro:fs:readFile", { root: codeModeRoot, relPath });
-  codeModeOpenTabs.push({ path: relPath, name, content: typeof content === "string" ? content : "", dirty: false });
-  codeModeActiveTab = relPath;
-  renderCodeModeOverlay();
+  try {
+    const content = await invokeMain<string>("t3pro:fs:readFile", { root: codeModeRoot, relPath });
+    codeModeOpenTabs.push({
+      path: relPath,
+      name,
+      content: typeof content === "string" ? content : "",
+      dirty: false,
+    });
+    codeModeActiveTab = relPath;
+    renderCodeModeOverlay();
+  } catch (err) {
+    showSdkToast(`Open file failed: ${String(err)}`);
+  }
+}
+
+async function saveCodeModeTab(tab: { path: string; name: string; content: string; dirty: boolean }): Promise<void> {
+  try {
+    await invokeMain("t3pro:fs:writeFile", { root: codeModeRoot, relPath: tab.path, contents: tab.content });
+    tab.dirty = false;
+    const label = document.querySelector(`[data-tab="${CSS.escape(tab.path)}"] [data-tab-label]`);
+    if (label) label.textContent = tab.name;
+  } catch (err) {
+    showSdkToast(`Save failed: ${String(err)}`);
+  }
 }
 
 function showCodeModeCtxMenu(x: number, y: number, entry: FsEntry | null): void {
@@ -2338,32 +2382,37 @@ function showCodeModeCtxMenu(x: number, y: number, entry: FsEntry | null): void 
   menu.className = "t3pro-codemode-ctx";
   menu.style.left = `${Math.min(x, window.innerWidth - 180)}px`;
   menu.style.top = `${Math.min(y, window.innerHeight - 260)}px`;
-  const baseDir = entry ? (entry.kind === "directory" ? entry.path : entry.path.split("/").slice(0, -1).join("/") || ".") : ".";
+  const baseDir = entry
+    ? entry.kind === "directory"
+      ? entry.path
+      : entry.path.split("/").slice(0, -1).join("/") || "."
+    : ".";
   const addBtn = (label: string, fn: () => void | Promise<void>) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
     b.addEventListener("click", () => {
       menu.remove();
-      void fn();
+      void Promise.resolve(fn()).catch((err) => showSdkToast(`Action failed: ${String(err)}`));
     });
     menu.appendChild(b);
   };
   addBtn("New File...", async () => {
+    if (!codeModeRoot) return showSdkToast("Set a workspace path first.");
     const name = prompt("New file name:");
     if (!name) return;
     const rel = baseDir === "." ? name : `${baseDir}/${name}`;
     await invokeMain("t3pro:fs:createFile", { root: codeModeRoot, relPath: rel });
-    codeModeEntries = await loadCodeModeDir(".");
+    await refreshCodeModeTree();
     await openCodeModeFile(rel, name);
   });
   addBtn("New Folder...", async () => {
+    if (!codeModeRoot) return showSdkToast("Set a workspace path first.");
     const name = prompt("New folder name:");
     if (!name) return;
     const rel = baseDir === "." ? name : `${baseDir}/${name}`;
     await invokeMain("t3pro:fs:mkdir", { root: codeModeRoot, relPath: rel });
-    codeModeEntries = await loadCodeModeDir(".");
-    renderCodeModeOverlay();
+    await refreshCodeModeTree();
   });
   if (entry) {
     addBtn("Rename...", async () => {
@@ -2371,25 +2420,38 @@ function showCodeModeCtxMenu(x: number, y: number, entry: FsEntry | null): void 
       if (!next || next === entry.name) return;
       const newRel = baseDir === "." ? next : `${baseDir}/${next}`;
       await invokeMain("t3pro:fs:rename", { root: codeModeRoot, oldRelPath: entry.path, newRelPath: newRel });
-      codeModeEntries = await loadCodeModeDir(".");
-      renderCodeModeOverlay();
+      const openTab = codeModeOpenTabs.find((t) => t.path === entry.path);
+      if (openTab) {
+        openTab.path = newRel;
+        openTab.name = next;
+        if (codeModeActiveTab === entry.path) codeModeActiveTab = newRel;
+      }
+      await refreshCodeModeTree();
     });
-    addBtn("Cut", () => { codeModeClipboard = { mode: "cut", path: entry.path }; });
-    addBtn("Copy", () => { codeModeClipboard = { mode: "copy", path: entry.path }; });
+    addBtn("Cut", () => {
+      codeModeClipboard = { mode: "cut", path: entry.path };
+      showSdkToast(`Cut ${entry.name}`);
+    });
+    addBtn("Copy", () => {
+      codeModeClipboard = { mode: "copy", path: entry.path };
+      showSdkToast(`Copied ${entry.name}`);
+    });
     addBtn("Duplicate", async () => {
       const extIdx = entry.name.lastIndexOf(".");
-      const dupName = extIdx > 0 ? `${entry.name.slice(0, extIdx)}-copy${entry.name.slice(extIdx)}` : `${entry.name}-copy`;
+      const dupName =
+        extIdx > 0
+          ? `${entry.name.slice(0, extIdx)}-copy${entry.name.slice(extIdx)}`
+          : `${entry.name}-copy`;
       const dest = baseDir === "." ? dupName : `${baseDir}/${dupName}`;
       await invokeMain("t3pro:fs:copy", { root: codeModeRoot, srcRelPath: entry.path, destRelPath: dest });
-      codeModeEntries = await loadCodeModeDir(".");
-      renderCodeModeOverlay();
+      await refreshCodeModeTree();
     });
     addBtn("Delete", async () => {
       if (!confirm(`Delete ${entry.name}?`)) return;
       await invokeMain("t3pro:fs:delete", { root: codeModeRoot, relPath: entry.path });
       codeModeOpenTabs = codeModeOpenTabs.filter((t) => t.path !== entry.path);
-      codeModeEntries = await loadCodeModeDir(".");
-      renderCodeModeOverlay();
+      if (codeModeActiveTab === entry.path) codeModeActiveTab = codeModeOpenTabs[0]?.path || "";
+      await refreshCodeModeTree();
     });
   }
   if (codeModeClipboard) {
@@ -2398,16 +2460,24 @@ function showCodeModeCtxMenu(x: number, y: number, entry: FsEntry | null): void 
       const name = codeModeClipboard.path.split("/").pop() || "pasted";
       const dest = baseDir === "." ? name : `${baseDir}/${name}`;
       if (codeModeClipboard.mode === "cut") {
-        await invokeMain("t3pro:fs:rename", { root: codeModeRoot, oldRelPath: codeModeClipboard.path, newRelPath: dest });
+        await invokeMain("t3pro:fs:rename", {
+          root: codeModeRoot,
+          oldRelPath: codeModeClipboard.path,
+          newRelPath: dest,
+        });
         codeModeClipboard = null;
       } else {
-        await invokeMain("t3pro:fs:copy", { root: codeModeRoot, srcRelPath: codeModeClipboard.path, destRelPath: dest });
+        await invokeMain("t3pro:fs:copy", {
+          root: codeModeRoot,
+          srcRelPath: codeModeClipboard.path,
+          destRelPath: dest,
+        });
       }
-      codeModeEntries = await loadCodeModeDir(".");
-      renderCodeModeOverlay();
+      await refreshCodeModeTree();
     });
   }
   addBtn("Open in Terminal", async () => {
+    if (!codeModeRoot) return showSdkToast("Set a workspace path first.");
     await invokeMain("t3pro:fs:openTerminal", { root: codeModeRoot, relPath: baseDir });
   });
   document.body.appendChild(menu);
@@ -2441,12 +2511,19 @@ function renderCodeModeOverlay(): void {
         ${
           codeModeEntries.length > 0
             ? codeModeEntries
-                .map(
-                  (e) => `<div class="t3pro-codemode-item ${e.path === codeModeActiveTab ? "is-selected" : ""}" data-path="${e.path}" data-kind="${e.kind}" data-name="${e.name}">
-                    <span>${e.kind === "directory" ? "📁" : "📄"}</span>
+                .map((e) => {
+                  const pad = 10 + (e.depth ?? 0) * 14;
+                  const icon =
+                    e.kind === "directory"
+                      ? codeModeExpanded.has(e.path)
+                        ? "▾"
+                        : "▸"
+                      : "·";
+                  return `<div class="t3pro-codemode-item ${e.path === codeModeActiveTab ? "is-selected" : ""}" style="padding-left:${pad}px;" data-path="${e.path}" data-kind="${e.kind}" data-name="${e.name}" data-depth="${e.depth ?? 0}">
+                    <span style="opacity:0.7;width:12px;display:inline-block;">${icon}</span>
                     <span>${e.name}</span>
-                  </div>`,
-                )
+                  </div>`;
+                })
                 .join("")
             : `<div style="padding:10px;opacity:0.6;font-size:12px;">Enter a workspace path above and click Go.</div>`
         }
@@ -2457,7 +2534,7 @@ function renderCodeModeOverlay(): void {
         ${codeModeOpenTabs
           .map(
             (t) => `<div class="t3pro-codemode-tab ${t.path === codeModeActiveTab ? "is-active" : ""}" data-tab="${t.path}">
-              <span>${t.name}${t.dirty ? " •" : ""}</span>
+              <span data-tab-label>${t.name}${t.dirty ? " •" : ""}</span>
               <span data-close-tab="${t.path}" style="opacity:0.6;padding:0 2px;">✕</span>
             </div>`,
           )
@@ -2473,13 +2550,18 @@ function renderCodeModeOverlay(): void {
   if (!existing) document.body.appendChild(rootEl);
 
   const rootInput = rootEl.querySelector<HTMLInputElement>("#t3pro-cm-root");
-  rootEl.querySelector("#t3pro-cm-load")?.addEventListener("click", async () => {
+  const loadFromInput = async () => {
     const val = rootInput?.value.trim() || "";
     if (!val) return;
     codeModeRoot = val;
-    try { localStorage.setItem("t3pro.codeModeRoot", val); } catch {}
-    codeModeEntries = await loadCodeModeDir(".");
-    renderCodeModeOverlay();
+    try {
+      localStorage.setItem("t3pro.codeModeRoot", val);
+    } catch {}
+    await refreshCodeModeTree();
+  };
+  rootEl.querySelector("#t3pro-cm-load")?.addEventListener("click", () => void loadFromInput());
+  rootInput?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") void loadFromInput();
   });
 
   const tree = rootEl.querySelector("#t3pro-cm-tree");
@@ -2487,7 +2569,12 @@ function renderCodeModeOverlay(): void {
     ev.preventDefault();
     const itemEl = (ev.target as HTMLElement).closest<HTMLElement>(".t3pro-codemode-item");
     const entry = itemEl
-      ? { path: itemEl.dataset.path || "", kind: (itemEl.dataset.kind as "directory" | "file") || "file", name: itemEl.dataset.name || "" }
+      ? {
+          path: itemEl.dataset.path || "",
+          kind: (itemEl.dataset.kind as "directory" | "file") || "file",
+          name: itemEl.dataset.name || "",
+          depth: Number(itemEl.dataset.depth || "0"),
+        }
       : null;
     showCodeModeCtxMenu((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, entry);
   });
@@ -2497,16 +2584,29 @@ function renderCodeModeOverlay(): void {
       const p = el.dataset.path || "";
       const k = el.dataset.kind;
       const n = el.dataset.name || "";
+      const depth = Number(el.dataset.depth || "0");
       if (k === "file") {
         await openCodeModeFile(p, n);
+        return;
+      }
+      const idx = codeModeEntries.findIndex((e) => e.path === p);
+      if (idx < 0) return;
+      if (codeModeExpanded.has(p)) {
+        codeModeExpanded.delete(p);
+        const prefix = `${p}/`;
+        codeModeEntries = codeModeEntries.filter((e) => {
+          if (e.path.startsWith(prefix)) {
+            codeModeExpanded.delete(e.path);
+            return false;
+          }
+          return true;
+        });
+        renderCodeModeOverlay();
       } else {
-        const sub = await loadCodeModeDir(p);
-        const idx = codeModeEntries.findIndex((e) => e.path === p);
-        if (idx >= 0 && !codeModeExpanded.has(p)) {
-          codeModeExpanded.add(p);
-          codeModeEntries.splice(idx + 1, 0, ...sub.map((s) => ({ ...s, name: `  ${s.name}` })));
-          renderCodeModeOverlay();
-        }
+        const sub = await loadCodeModeDir(p, depth + 1);
+        codeModeExpanded.add(p);
+        codeModeEntries.splice(idx + 1, 0, ...sub);
+        renderCodeModeOverlay();
       }
     });
   });
@@ -2532,12 +2632,28 @@ function renderCodeModeOverlay(): void {
     editor.addEventListener("input", () => {
       activeTab.content = editor.value;
       activeTab.dirty = true;
+      const label = document.querySelector(`[data-tab="${CSS.escape(activeTab.path)}"] [data-tab-label]`);
+      if (label) label.textContent = `${activeTab.name} •`;
       if (codeModeSaveTimer) window.clearTimeout(codeModeSaveTimer);
-      codeModeSaveTimer = window.setTimeout(async () => {
-        await invokeMain("t3pro:fs:writeFile", { root: codeModeRoot, relPath: activeTab.path, contents: activeTab.content });
-        activeTab.dirty = false;
-        renderCodeModeOverlay();
+      codeModeSaveTimer = window.setTimeout(() => {
+        void saveCodeModeTab(activeTab);
       }, 1000);
+    });
+    editor.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+        ev.preventDefault();
+        if (codeModeSaveTimer) window.clearTimeout(codeModeSaveTimer);
+        void saveCodeModeTab(activeTab);
+        return;
+      }
+      if (ev.key === "Tab") {
+        ev.preventDefault();
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        editor.value = `${editor.value.slice(0, start)}  ${editor.value.slice(end)}`;
+        editor.selectionStart = editor.selectionEnd = start + 2;
+        editor.dispatchEvent(new Event("input"));
+      }
     });
   }
 }
