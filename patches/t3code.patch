@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 2b72d1a80f..9c8d11700f 100644
+index 159cd1af2f..b7368bb711 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
 @@ -1,6 +1,8 @@
@@ -98,12 +98,12 @@ index 39eeeeeb1f..bb44364214 100644
      yield* app.on("before-quit", clear);
      yield* Effect.addFinalizer(() => Effect.sync(clear));
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 6e15870381..c3f97f40cd 100644
+index 8b11918b68..722d837128 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -130,6 +130,30 @@ contextBridge.exposeInMainWorld("desktopBridge", {
-     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
-     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+@@ -141,6 +141,30 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
+     return () => ipcRenderer.removeListener(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
    },
 +  showNativeNotification: (payload) =>
 +    ipcRenderer.invoke(IpcChannels.SHOW_NATIVE_NOTIFICATION_CHANNEL, payload),
@@ -133,10 +133,10 @@ index 6e15870381..c3f97f40cd 100644
      const handler = () => listener();
      ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 12f44c0740..325ce14d9d 100644
+index 4de70acfe9..a66a0498f1 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
-@@ -198,6 +198,10 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -203,6 +203,10 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
    [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
    [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
@@ -148,7 +148,7 @@ index 12f44c0740..325ce14d9d 100644
    [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
    [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
 diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
-index 66b229bb53..51803ce3e9 100644
+index 62ebe0a66d..22227ea334 100644
 --- a/apps/server/src/workspace/WorkspaceFileSystem.ts
 +++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
 @@ -6,8 +6,16 @@ import type {
@@ -168,7 +168,7 @@ index 66b229bb53..51803ce3e9 100644
    ProjectWriteFileInput,
    ProjectWriteFileResult,
  } from "@t3tools/contracts";
-@@ -142,6 +150,38 @@ export class WorkspaceFileSystem extends Context.Service<
+@@ -156,6 +164,38 @@ export class WorkspaceFileSystem extends Context.Service<
        | WorkspacePaths.WorkspacePathOutsideRootError
        | KnownWorkspaces.UnknownWorkspaceError
      >;
@@ -207,7 +207,7 @@ index 66b229bb53..51803ce3e9 100644
    }
  >()("t3/workspace/WorkspaceFileSystem") {}
  
-@@ -661,7 +701,143 @@ export const make = Effect.gen(function* () {
+@@ -704,7 +744,143 @@ export const make = Effect.gen(function* () {
      return { relativePath: target.relativePath };
    });
  
@@ -353,13 +353,13 @@ index 66b229bb53..51803ce3e9 100644
  
  export const layer = Layer.effect(WorkspaceFileSystem, make);
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 6dea81e126..abdc0e7b08 100644
+index 065ca742f3..4cf9bbdf56 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -3998,6 +3998,54 @@ export const layerWsRpc = (
-                 }),
+@@ -4051,6 +4051,67 @@ const layerWsRpc = (
+                   .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+               ),
              ),
-           ),
 +        [WS_METHODS.projectsCreateDirectory]: (input) =>
 +          workspaceFileSystem.createDirectory(input).pipe(
 +            Effect.mapError(
@@ -408,14 +408,27 @@ index 6dea81e126..abdc0e7b08 100644
 +                }),
 +            ),
 +          ),
-         [WS_METHODS.projectsMutate]: (mutation) =>
-           startup.enqueueCommand(mutateProject(mutation)).pipe(
-             Effect.mapError(
++        [WS_METHODS.projectsMutate]: (mutation) =>
++          startup.enqueueCommand(mutateProject(mutation)).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectMutationError({
++                  commandId: mutation.commandId,
++                  message:
++                    cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
++                      ? cause.message
++                      : "Failed to mutate project.",
++                  cause,
++                }),
++            ),
+           [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: (input) =>
+             Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
+               Effect.andThen(
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index bf7f498a42..af3b5991f8 100644
+index a1431069fb..660129e727 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
-@@ -312,7 +312,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): ()
+@@ -313,7 +313,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): ()
          void router.navigate({ to: "/settings" });
      }),
    ];
@@ -430,10 +443,10 @@ index bf7f498a42..af3b5991f8 100644
    };
  }
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 564d6f18fa..45953e0fab 100644
+index b44df176c3..9b0cf7f808 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -154,6 +154,7 @@ import {
+@@ -173,6 +173,7 @@ import {
    use,
    useEffect,
    useLayoutEffect,
@@ -441,20 +454,20 @@ index 564d6f18fa..45953e0fab 100644
    useRef,
    useState,
  } from "react";
-@@ -423,6 +424,9 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
+@@ -453,6 +454,9 @@ import {
+ import { useLocalStorage } from "~/hooks/useLocalStorage";
  import { useComposerHandleContext } from "../composerHandleContext";
- import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
  import { appAtomRegistry } from "../rpc/atomRegistry";
 +import { projectWriteFileCommand, runProjectRpc } from "../state/projects";
 +import { createUntitledFile } from "./files/untitledFilesStore";
 +import { sendT3ProNotification } from "../lib/t3proNotifications";
  import { assetEnvironment } from "../state/assets";
- import { readEnvironmentScope, readPreparedConnection } from "../state/session";
- import { useAtomCommand } from "../state/use-atom-command";
-@@ -1293,15 +1297,32 @@ export default function ChatView(props: ChatViewProps) {
+ import {
+   readEnvironmentScope,
+@@ -1384,13 +1388,25 @@ export default function ChatView(props: ChatViewProps) {
    );
    const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
+   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
 +  const activeThreadEnvironmentId = activeThread?.environmentId;
 +  const activeThreadProjectId = activeThread?.projectId;
 +  const activeProjectRef =
@@ -472,24 +485,15 @@ index 564d6f18fa..45953e0fab 100644
    const rightPanelOpen = rightPanelState.isOpen;
    const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
      usePanelAnimationSettings();
--  const rightPanelPresenceValue = {
--    activeSurface: activeRightPanelSurface,
--    surfaces: rightPanelState.surfaces,
--  };
-+  const rightPanelPresenceValue = useMemo(
-+    () => ({
-+      activeSurface: activeRightPanelSurface,
-+      surfaces: rightPanelState.surfaces,
-+    }),
-+    [activeRightPanelSurface, rightPanelState.surfaces],
-+  );
+-  // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
+-  // store's own object. An object built in this render is new each time, and renders forever.
    const rightPanelPresence = usePanelPresence(
 -    rightPanelOpen && activeThreadRef !== null,
 +    (rightPanelOpen || (codeMode && activeProject !== null)) && activeThreadRef !== null,
-     rightPanelPresenceValue,
+     storedRightPanelState,
      panelAnimationsActive,
      activeThreadKey,
-@@ -1326,18 +1347,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1423,18 +1439,9 @@ export default function ChatView(props: ChatViewProps) {
    const [chatCanvasStore] = useState(createChatCanvasStore);
  
    const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
@@ -508,7 +512,7 @@ index 564d6f18fa..45953e0fab 100644
    const workspaceRecovery = useEnvironmentQuery(
      isServerThread && workspacePath !== undefined && missingPath === workspacePath
        ? filesystemEnvironment.workspaceRecovery({
-@@ -1353,7 +1365,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1450,7 +1457,6 @@ export default function ChatView(props: ChatViewProps) {
      isServerThread &&
      workspacePath !== undefined &&
      missingPath === workspacePath &&
@@ -516,7 +520,7 @@ index 564d6f18fa..45953e0fab 100644
      workspaceRecovery.error === null &&
      workspaceRecovery.data?.entries[0]?.kind !== "directory"
        ? {
-@@ -1822,13 +1833,17 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1951,13 +1957,17 @@ export default function ChatView(props: ChatViewProps) {
      blobPreviews: optimisticBlobPreviews,
      setOptimisticUserMessages: setHeldOptimisticUserMessages,
    });
@@ -541,7 +545,7 @@ index 564d6f18fa..45953e0fab 100644
    );
    const timelineEntriesInput = {
      optimisticMessages: optimisticUserMessages,
-@@ -3426,7 +3441,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3712,7 +3722,18 @@ export default function ChatView(props: ChatViewProps) {
      });
    };
    const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
@@ -561,7 +565,7 @@ index 564d6f18fa..45953e0fab 100644
    const sendPreviewAnnotation = (
      annotation: PreviewAnnotationPayload,
      image: ComposerImageAttachment | null,
-@@ -3725,10 +3751,278 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4020,10 +4041,278 @@ export default function ChatView(props: ChatViewProps) {
      runShellCommand: runSideChatShellCommandStable,
    };
  
@@ -840,7 +844,7 @@ index 564d6f18fa..45953e0fab 100644
    const rightPanelContent = activeThreadRef ? (
      <RightPanelSurfaceContent
        surface={renderedRightPanelSurface}
-@@ -3782,9 +4076,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4080,9 +4369,13 @@ export default function ChatView(props: ChatViewProps) {
          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
          onPendingChange: handleFilePendingChangeStable,
        }}
@@ -854,7 +858,7 @@ index 564d6f18fa..45953e0fab 100644
      terminalAvailable: activeProject !== null,
      terminalOpen: terminalUiState.terminalOpen,
      terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
-@@ -3797,7 +4095,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4095,7 +4388,18 @@ export default function ChatView(props: ChatViewProps) {
      rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
      onToggleTerminal: toggleTerminalVisibilityStable,
      onToggleThreadPanel: toggleThreadPanelStable,
@@ -874,7 +878,7 @@ index 564d6f18fa..45953e0fab 100644
    } satisfies PanelLayoutControlsProps;
    const rightPanelMaximizeShortcutLabel = shortcutLabelForCommand(
      keybindings,
-@@ -3812,7 +4121,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4110,7 +4414,7 @@ export default function ChatView(props: ChatViewProps) {
    const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
    const panelLayoutControls = (
      <WorkspaceTitlebarControls
@@ -883,7 +887,7 @@ index 564d6f18fa..45953e0fab 100644
        rightPanelOpen={rightPanelOpen}
        animationsActive={panelAnimationsActive}
        maximized={rightPanelMaximized}
-@@ -3881,7 +4190,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4180,7 +4484,7 @@ export default function ChatView(props: ChatViewProps) {
              {isElectron && rightPanelControlsAtRoot ? (
                <span
                  aria-hidden
@@ -892,33 +896,10 @@ index 564d6f18fa..45953e0fab 100644
                />
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-@@ -4534,46 +4843,34 @@ export default function ChatView(props: ChatViewProps) {
-             )}
-           </ThreadFindCanvas>
-         </div>
--
--        {embedded ? null : (
--          <ChatTerminalDrawers
--            activeThreadKey={activeThreadKey}
--            activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
--            composerHeight={composerReservedHeight}
--            launchContext={activeTerminalLaunchContext ?? null}
--            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
--            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
--            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
--            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
--            keybindings={keybindings}
--            onAddTerminalContext={addTerminalContextToDraftStable}
--          />
--        )}
--        {activeThreadRef && !embedded ? (
--          <RightPanelTerminalReconciler threadRef={activeThreadRef} />
--        ) : null}
-       </div>
- 
-       {rightPanelPresent && activeThreadRef && !embedded ? (
+@@ -4865,26 +5169,29 @@ export default function ChatView(props: ChatViewProps) {
          <ChatRightPanel
            ref={rightPanelTabsRef}
+           threadRef={activeThreadRef}
 +          defaultWidth={
 +            typeof window !== "undefined"
 +              ? Math.round(window.innerWidth * (codeMode ? 0.5 : 0.43))
@@ -926,12 +907,13 @@ index 564d6f18fa..45953e0fab 100644
 +          }
            sheet={shouldUsePlanSidebarSheet}
            workspaceLayoutElement={workspaceLayoutElement}
--          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-+          widthStorageKey={
+-          // `undefined` selects the hook's single app-wide key.
+           widthStorageKey={
+-            settings.sharedPanelWidth ? undefined : `t3code:preview-panel-width:${activeThreadKey}`
 +            codeMode
 +              ? `t3pro:code-panel-width:${activeThreadKey}`
-+              : `t3pro:chat-panel-width:${activeThreadKey}`
-+          }
++              : settings.sharedPanelWidth ? undefined : `t3code:preview-panel-width:${activeThreadKey}`
+           }
            sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
            onCloseSheet={closePreviewPanelStable}
 -          open={rightPanelOpen}
@@ -954,10 +936,10 @@ index 564d6f18fa..45953e0fab 100644
                </div>
              ) : null
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index a2419a4703..f7732d8da5 100644
+index a30422e3e2..5f706193ba 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
-@@ -65,6 +65,7 @@ import {
+@@ -59,6 +59,7 @@ import {
    Volume2Icon,
    VolumeOffIcon,
    WorkflowIcon,
@@ -965,7 +947,7 @@ index a2419a4703..f7732d8da5 100644
  } from "lucide-react";
  import {
    type KeyboardEvent as ReactKeyboardEvent,
-@@ -138,6 +139,8 @@ export interface RightPanelTabsHandle {
+@@ -139,6 +140,8 @@ export interface RightPanelTabsHandle {
  
  export interface RightPanelTabsProps {
    ref?: Ref<RightPanelTabsHandle>;
@@ -974,7 +956,7 @@ index a2419a4703..f7732d8da5 100644
    mode: PreviewPanelMode;
    maximized?: boolean;
    open?: boolean;
-@@ -1192,6 +1195,17 @@ function RightPanelTab(
+@@ -1248,6 +1251,17 @@ function RightPanelTab(
            }
          />
        )}
@@ -992,7 +974,7 @@ index a2419a4703..f7732d8da5 100644
      </>
    );
    return (
-@@ -1304,7 +1318,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1362,7 +1376,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
      });
    };
  
@@ -1001,7 +983,7 @@ index a2419a4703..f7732d8da5 100644
      {
        label: msg("Browser"),
        icon: Globe2,
-@@ -1377,6 +1391,21 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1447,6 +1461,21 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
          ]
        : []),
    ] as const;
@@ -1023,7 +1005,7 @@ index a2419a4703..f7732d8da5 100644
    const canAddSurface = addSurfaceActions.some((action) => action.available);
  
    if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
-@@ -1662,13 +1691,34 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1743,13 +1772,34 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
      >
        <div
          className={cn(
@@ -1059,7 +1041,7 @@ index a2419a4703..f7732d8da5 100644
        >
          <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
            <ScrollArea
-@@ -1880,7 +1930,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1978,7 +2028,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
          ) : null}
        </div>
        <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
@@ -1068,7 +1050,7 @@ index a2419a4703..f7732d8da5 100644
            <RightPanelEmptyState
              open={props.open ?? true}
              onAddBrowser={props.onAddBrowser}
-@@ -1907,6 +1957,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -2007,6 +2057,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
            props.children
          )}
        </div>
@@ -1079,19 +1061,19 @@ index a2419a4703..f7732d8da5 100644
    );
  }
 diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
-index 69da3a9ddc..9e24eede54 100644
+index 98e9e9caf5..4faf039507 100644
 --- a/apps/web/src/components/chat/ChatRightPanel.tsx
 +++ b/apps/web/src/components/chat/ChatRightPanel.tsx
-@@ -30,6 +30,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+@@ -44,6 +44,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
    const inlineSize = usePreviewPanelInlineSize({
      container: workspaceLayoutElement,
      widthStorageKey,
 +    defaultWidth: tabs.defaultWidth,
    });
-   if (!sheet) {
-     return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+   const previewState = useThreadPreviewState(threadRef);
+   const resolvePreviewRuntimeTabId = (tabId: string) =>
 diff --git a/apps/web/src/components/chat/PanelLayoutControls.tsx b/apps/web/src/components/chat/PanelLayoutControls.tsx
-index 07c5bc32f4..aae2968774 100644
+index 75c51d6a42..dd5b2041a2 100644
 --- a/apps/web/src/components/chat/PanelLayoutControls.tsx
 +++ b/apps/web/src/components/chat/PanelLayoutControls.tsx
 @@ -1,9 +1,8 @@
@@ -1105,7 +1087,7 @@ index 07c5bc32f4..aae2968774 100644
  } from "lucide-react";
  import { useGT } from "gt-react";
  import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
-@@ -22,6 +21,7 @@ import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+@@ -23,6 +22,7 @@ import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
  const THREAD_PANEL_HEADER_INSET_PX = 12;
  
  export interface PanelLayoutControlsProps {
@@ -1113,7 +1095,7 @@ index 07c5bc32f4..aae2968774 100644
    showThreadPanelControl?: boolean;
    showTerminalControl?: boolean;
    showRightPanelControl?: boolean;
-@@ -42,6 +42,7 @@ export interface PanelLayoutControlsProps {
+@@ -43,6 +43,7 @@ export interface PanelLayoutControlsProps {
  }
  
  export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -1121,7 +1103,7 @@ index 07c5bc32f4..aae2968774 100644
    showThreadPanelControl = true,
    showTerminalControl = true,
    showRightPanelControl = true,
-@@ -102,11 +103,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
+@@ -104,11 +105,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
          <SharedTooltipTrigger
            render={<span className="flex shrink-0" />}
            label={
@@ -1137,7 +1119,7 @@ index 07c5bc32f4..aae2968774 100644
            }
            side="bottom"
          >
-@@ -157,9 +158,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
+@@ -161,9 +162,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
              data-right-panel-toggle
              variant="ghost"
              size="sm"
@@ -1150,7 +1132,7 @@ index 07c5bc32f4..aae2968774 100644
          </SharedTooltipTrigger>
        ) : null}
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-index 8dd12632d5..dae869ccce 100644
+index c22532acd9..1d22b17ee4 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 +++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 @@ -12,7 +12,7 @@ import type {
@@ -1161,11 +1143,11 @@ index 8dd12632d5..dae869ccce 100644
 +import { lazy, Suspense, type ReactNode } from "react";
  import { LinkedThreadPane } from "./LinkedThreadPane";
  import SideThreadPane from "./SideThreadPane";
- import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
-@@ -99,10 +99,43 @@ export function RightPanelSurfaceContent(props: {
-   readonly issuesSupported: boolean;
-   readonly files: RightPanelFileProps;
-   readonly sideChatParentPanel: SideChatParentPanel;
+ import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+@@ -106,10 +106,43 @@ export function RightPanelSurfaceContent(props: {
+   readonly onOpenInMainView?:
+     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
+     | undefined;
 +  readonly codeMode?: boolean;
 +  readonly terminalSlot?: ReactNode;
 +  readonly onCreateTempFile?: () => void;
@@ -1207,7 +1189,7 @@ index 8dd12632d5..dae869ccce 100644
    switch (surface.kind) {
      case "preview":
        return (
-@@ -326,6 +359,9 @@ export function RightPanelSurfaceContent(props: {
+@@ -346,6 +379,9 @@ export function RightPanelSurfaceContent(props: {
              onPendingChange={files.onPendingChange}
              selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
              workspaceMutationId={props.workspaceMutationId}
@@ -1218,10 +1200,10 @@ index 8dd12632d5..dae869ccce 100644
          </Suspense>
        );
 diff --git a/apps/web/src/components/chat/useChatTerminalActions.ts b/apps/web/src/components/chat/useChatTerminalActions.ts
-index 08a7f77192..d3dff4dfb5 100644
+index ddcce329d9..4927ba89ce 100644
 --- a/apps/web/src/components/chat/useChatTerminalActions.ts
 +++ b/apps/web/src/components/chat/useChatTerminalActions.ts
-@@ -56,6 +56,7 @@ import { previewEnvironment } from "../../state/preview";
+@@ -57,6 +57,7 @@ import { previewEnvironment } from "../../state/preview";
  import { readEnvironmentScope } from "../../state/session";
  import { useAtomCommand } from "../../state/use-atom-command";
  import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -1229,7 +1211,7 @@ index 08a7f77192..d3dff4dfb5 100644
  const SCRIPT_TERMINAL_COLS = 120;
  const SCRIPT_TERMINAL_ROWS = 30;
  
-@@ -291,13 +292,26 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
+@@ -294,13 +295,26 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
      if (writeResult._tag === "Failure") {
        if (!isAtomCommandInterrupted(writeResult)) {
          const error = squashAtomCommandFailure(writeResult);
@@ -1261,7 +1243,7 @@ index 08a7f77192..d3dff4dfb5 100644
        script.autoOpenPreview &&
        script.previewUrl &&
 diff --git a/apps/web/src/components/files/FileBrowserPanel.tsx b/apps/web/src/components/files/FileBrowserPanel.tsx
-index e4f5dff975..e5287696ed 100644
+index d82f725e0c..b68e70565a 100644
 --- a/apps/web/src/components/files/FileBrowserPanel.tsx
 +++ b/apps/web/src/components/files/FileBrowserPanel.tsx
 @@ -13,7 +13,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -1289,9 +1271,9 @@ index e4f5dff975..e5287696ed 100644
 +} from "~/state/projects";
 +import { useTerminalUiStateStore } from "~/terminalUiStateStore";
  import { isMacPlatform } from "~/lib/utils";
+ import { useOwnerWindow } from "~/lib/ownerWindow";
  import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
- import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-@@ -121,7 +132,7 @@ function FileSearchField({
+@@ -122,7 +133,7 @@ function FileSearchField({
          data-workspace-focus-default
          spellCheck={false}
          onChange={(event) => props.onValueChange(event.target.value)}
@@ -1300,7 +1282,7 @@ index e4f5dff975..e5287696ed 100644
            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
              return;
            if (props.value || event.repeat) {
-@@ -229,6 +240,132 @@ export default function FileBrowserPanel({
+@@ -231,6 +242,132 @@ export default function FileBrowserPanel({
      source: ContextMenuSource;
    } | null>(null);
  
@@ -1433,18 +1415,17 @@ index e4f5dff975..e5287696ed 100644
    const showEntryContextMenu = useStableCallback(
      (item: TreeContextMenuItem, context: TreeContextMenuOpenContext) => {
        const api = readLocalApi();
-@@ -250,17 +387,28 @@ export default function FileBrowserPanel({
+@@ -252,10 +389,19 @@ export default function FileBrowserPanel({
          workspaceRoot: cwd,
          isDirectory: item.kind === "directory",
        };
 -      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+       const isFile = entryKindsRef.current.get(relativePath) === "file";
 +      const fileMenuItems = fileContextMenu
 +        .buildItems(fileTarget)
 +        .filter((entry) => entry.id !== "open" && entry.id !== "open-with");
        const canOpenPreview =
-         onOpenFilePreview !== undefined &&
-         entryKindsRef.current.get(relativePath) === "file" &&
-         isMarkdownPreviewFile(relativePath);
+         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
 +      const baseDir =
 +        item.kind === "directory"
 +          ? relativePath
@@ -1455,15 +1436,16 @@ index e4f5dff975..e5287696ed 100644
        // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
        context.close({ restoreFocus: !pointerIsFresh });
        void settlePromise(async () => {
-         const clicked = await api.contextMenu.show(
+@@ -263,6 +409,8 @@ export default function FileBrowserPanel({
            [
+             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
              ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
 +{ id: "new-file", label: gt("New File...") },
 +            { id: "new-folder", label: gt("New Folder...") },
              ...fileMenuItems,
              ...(downloadFile && item.kind !== "directory"
                ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
-@@ -268,12 +416,41 @@ export default function FileBrowserPanel({
+@@ -270,12 +418,41 @@ export default function FileBrowserPanel({
              { id: "copy-path", label: gt`Copy path` },
              { id: "copy-mention", label: gt`Copy mention` },
              { id: "add-to-chat", label: gt`Add to chat` },
@@ -1506,7 +1488,7 @@ index e4f5dff975..e5287696ed 100644
          const isFileMenuAction =
            fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
          if (isFileMenuAction) {
-@@ -288,6 +465,208 @@ export default function FileBrowserPanel({
+@@ -294,6 +471,208 @@ export default function FileBrowserPanel({
            downloadFile?.(cwd, relativePath);
            return;
          }
@@ -1715,7 +1697,7 @@ index e4f5dff975..e5287696ed 100644
          if (clicked === "copy-path" || clicked === "copy-mention") {
            const copyingPath = clicked === "copy-path";
            try {
-@@ -321,16 +700,33 @@ export default function FileBrowserPanel({
+@@ -327,16 +706,33 @@ export default function FileBrowserPanel({
            }
          }
        }).then((result) => {
@@ -1750,7 +1732,7 @@ index e4f5dff975..e5287696ed 100644
    const { model } = useFileTree({
      composition: {
        contextMenu: {
-@@ -340,10 +736,42 @@ export default function FileBrowserPanel({
+@@ -346,10 +742,42 @@ export default function FileBrowserPanel({
          },
        },
      },
@@ -1795,7 +1777,7 @@ index e4f5dff975..e5287696ed 100644
      initialExpansion: "closed",
      icons: T3_PIERRE_ICONS,
      onSelectionChange: (selectedPaths) => {
-@@ -464,16 +892,17 @@ export default function FileBrowserPanel({
+@@ -475,16 +903,17 @@ export default function FileBrowserPanel({
            if (!expandedPathsRef.current.has(path)) {
              expandedPathsRef.current.add(path);
              changed = true;
@@ -1818,7 +1800,7 @@ index e4f5dff975..e5287696ed 100644
          }
        }
        if (changed) {
-@@ -650,26 +1079,357 @@ export default function FileBrowserPanel({
+@@ -660,26 +1089,357 @@ export default function FileBrowserPanel({
            source: contextMenuSourceOf(event),
          };
        }}
@@ -2182,18 +2164,8 @@ index e4f5dff975..e5287696ed 100644
          <FileSearchField
            ref={searchInputRef}
            name="project-files-search"
-@@ -698,15 +1458,52 @@ export default function FileBrowserPanel({
-                 ? gt`Collapse all folders`
-                 : gt`Expand all folders`
-             }
--          >
--            {allDirectoriesExpanded ? (
--              <ChevronsDownUpIcon className="size-3.5" />
--            ) : (
--              <ChevronsUpDownIcon className="size-3.5" />
--            )}
--          </SharedTooltipTrigger>
-+          />
+@@ -709,6 +1469,49 @@ export default function FileBrowserPanel({
+           </SharedTooltipTrigger>
          ) : null}
        </div>
 +      {inlinePrompt ? (
@@ -2256,10 +2228,10 @@ index 813cd37524..0932a963af 100644
          const measure = () => {
            const initialWidth = Math.max(
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 5e61c17d16..41b352575c 100644
+index 22fd9273fc..14417d21c1 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -61,8 +61,13 @@ import {
+@@ -70,8 +70,13 @@ import {
    useRef,
    useState,
    type ComponentProps,
@@ -2273,7 +2245,7 @@ index 5e61c17d16..41b352575c 100644
  
  import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
  import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
-@@ -108,7 +113,7 @@ import { PreviewImage } from "./PreviewImage";
+@@ -117,7 +122,7 @@ import { PreviewImage } from "./PreviewImage";
  import FileBrowserPanel from "./FileBrowserPanel";
  import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
@@ -2282,7 +2254,7 @@ index 5e61c17d16..41b352575c 100644
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
-@@ -145,7 +150,20 @@ import {
+@@ -164,7 +169,20 @@ import {
    workspaceAssetResource,
  } from "./filePreviewMode";
  import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -2304,7 +2276,7 @@ index 5e61c17d16..41b352575c 100644
  import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
  import {
    getOptimisticProjectFileQueryData,
-@@ -179,6 +197,9 @@ interface FilePreviewPanelProps {
+@@ -198,6 +216,9 @@ interface FilePreviewPanelProps {
    onPendingChange: (relativePath: string, pending: boolean) => void;
    selectedFilePending: boolean;
    workspaceMutationId: string | null;
@@ -2314,7 +2286,7 @@ index 5e61c17d16..41b352575c 100644
  }
  
  const MermaidFilePreview = lazy(() =>
-@@ -937,6 +958,9 @@ interface EditableFileSurfaceProps {
+@@ -968,6 +989,9 @@ interface EditableFileSurfaceProps {
    onPostRender: FilePostRender;
    onPendingChange: (relativePath: string, pending: boolean) => void;
    onEditorChange: (editor: FileEditor | null) => void;
@@ -2324,7 +2296,7 @@ index 5e61c17d16..41b352575c 100644
  }
  
  interface FileSelectionOverride {
-@@ -957,6 +981,9 @@ function EditableFileSurface({
+@@ -988,6 +1012,9 @@ function EditableFileSurface({
    onPostRender,
    onPendingChange,
    onEditorChange,
@@ -2333,16 +2305,16 @@ index 5e61c17d16..41b352575c 100644
 +  onToggleWordWrap,
  }: EditableFileSurfaceProps) {
    const diffThemeName = useDiffThemeName(resolvedTheme);
-   const messages = useMessages();
-@@ -978,6 +1005,7 @@ function EditableFileSurface({
-   const surfaceRef = useRef<HTMLDivElement>(null);
+   const gt = useGT();
+@@ -1017,6 +1044,7 @@ function EditableFileSurface({
+   };
    const selectionFrameRef = useRef<number | null>(null);
    const saveTarget = { environmentId, cwd, relativePath };
 +  const untitled = isUntitledPath(relativePath);
    useFileSaveSession(saveTarget, onPendingChange);
    // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
    const [externalFile, setExternalFile] = useState(() =>
-@@ -1030,9 +1058,18 @@ function EditableFileSurface({
+@@ -1068,10 +1096,19 @@ function EditableFileSurface({
        editor.getEditState()?.document?.clearHistory();
        return;
      }
@@ -2352,16 +2324,17 @@ index 5e61c17d16..41b352575c 100644
 +      onPendingChange(relativePath, true);
 +      return;
 +    }
-     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
-     setEditedContents(file.contents);
-     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
+     const nextContents = atBaseline ? externalFile.contents : file.contents;
+     if (nextContents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+     setEditedContents(nextContents);
+     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
 +    if (!isAutoSaveEnabled()) {
 +      onPendingChange(relativePath, true);
 +    }
-     changeFileSaveSession(saveTarget, file.contents);
+     changeFileSaveSession(saveTarget, nextContents);
      if (!nextLineAnnotations) return;
      const remapped = remapFileCommentAnnotations(nextLineAnnotations);
-@@ -1175,9 +1212,142 @@ function EditableFileSurface({
+@@ -1301,9 +1338,142 @@ function EditableFileSurface({
      });
    };
  
@@ -2495,9 +2468,9 @@ index 5e61c17d16..41b352575c 100644
 +
    return (
      <EditProvider createEditor={createFileEditor}>
--      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
 +      <div
-+        ref={surfaceRef}
++        ref={setSurfaceElement}
 +        className="flex min-h-0 flex-1"
 +        onKeyDownCapture={handleEditorKeyDownCapture}
 +        onContextMenu={handleEditorContextMenu}
@@ -2505,7 +2478,7 @@ index 5e61c17d16..41b352575c 100644
          <Virtualizer
            className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
            config={{
-@@ -1269,6 +1439,7 @@ function RenderedMarkdownSurface({
+@@ -1417,6 +1587,7 @@ function RenderedMarkdownSurface({
    workspaceMutationId: string | null;
  }) {
    const saveTarget = { environmentId, cwd, relativePath };
@@ -2513,7 +2486,7 @@ index 5e61c17d16..41b352575c 100644
    useFileSaveSession(saveTarget, onPendingChange);
    const math = useClientSettings((settings) => settings.mathRenderingEnabled);
    const onTaskListChange = readOnly
-@@ -1353,6 +1524,9 @@ function FilePreviewPanelContent({
+@@ -1501,6 +1672,9 @@ function FilePreviewPanelContent({
    onPendingChange,
    selectedFilePending,
    workspaceMutationId,
@@ -2523,7 +2496,7 @@ index 5e61c17d16..41b352575c 100644
  }: FilePreviewPanelProps) {
    const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
      if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
-@@ -1368,6 +1542,24 @@ function FilePreviewPanelContent({
+@@ -1530,6 +1704,24 @@ function FilePreviewPanelContent({
    const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
    const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
    const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -2548,7 +2521,7 @@ index 5e61c17d16..41b352575c 100644
    const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
    const primaryEnvironmentId = usePrimaryEnvironmentId();
    const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
-@@ -1400,20 +1592,64 @@ function FilePreviewPanelContent({
+@@ -1565,20 +1757,64 @@ function FilePreviewPanelContent({
      attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
    const fileAccess = useFilesystemReadAccess(environmentId, m);
    const { canReadFiles } = fileAccess;
@@ -2616,7 +2589,7 @@ index 5e61c17d16..41b352575c 100644
    // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
    const breadcrumbTrail =
      breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
-@@ -1843,6 +2079,63 @@ function FilePreviewPanelContent({
+@@ -2021,6 +2257,63 @@ function FilePreviewPanelContent({
            ) : null}
          </div>
        ) : null}
@@ -2680,7 +2653,7 @@ index 5e61c17d16..41b352575c 100644
        {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
          <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
            <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
-@@ -1866,8 +2159,12 @@ function FilePreviewPanelContent({
+@@ -2044,8 +2337,12 @@ function FilePreviewPanelContent({
        ) : null}
        <div className="flex min-h-0 flex-1 overflow-hidden">
          <div
@@ -2694,7 +2667,7 @@ index 5e61c17d16..41b352575c 100644
            {mayOpenEditor ? (
              // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
              // 1px box workspace focus needs, and clips it so clicks in the file never reach it.
-@@ -2008,14 +2305,14 @@ function FilePreviewPanelContent({
+@@ -2188,14 +2485,14 @@ function FilePreviewPanelContent({
                  ) : null}
                </div>
              </div>
@@ -2712,7 +2685,7 @@ index 5e61c17d16..41b352575c 100644
                </Suspense>
              ) : isMarkdown && renderMarkdown ? (
                <RenderedMarkdownSurface
-@@ -2024,11 +2321,14 @@ function FilePreviewPanelContent({
+@@ -2204,11 +2501,14 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
@@ -2729,7 +2702,7 @@ index 5e61c17d16..41b352575c 100644
                  }
                  onPendingChange={handlePendingChange}
                />
-@@ -2036,19 +2336,20 @@ function FilePreviewPanelContent({
+@@ -2216,19 +2516,20 @@ function FilePreviewPanelContent({
                <DelimitedTablePreview
                  key={`${threadRef.threadId}:${relativePath}`}
                  name={relativePath}
@@ -2754,8 +2727,8 @@ index 5e61c17d16..41b352575c 100644
 +                cacheKey={projectFileCacheKey(cwd, relativePath, effectiveFileData.contents)}
                  onPostRender={fileLineReveal("codeView")}
                  wordWrap={wordWrap}
-               />
-@@ -2061,58 +2362,88 @@ function FilePreviewPanelContent({
+                 onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
+@@ -2242,58 +2543,88 @@ function FilePreviewPanelContent({
                    cwd={cwd}
                    relativePath={relativePath}
                    composerDraftTarget={composerDraftTarget}
@@ -2884,10 +2857,10 @@ index 5e61c17d16..41b352575c 100644
      </div>
    );
 diff --git a/apps/web/src/components/files/fileSaveSessions.ts b/apps/web/src/components/files/fileSaveSessions.ts
-index 8d3c5747b1..61cc1bd9c4 100644
+index 601c4da3dd..f86d605858 100644
 --- a/apps/web/src/components/files/fileSaveSessions.ts
 +++ b/apps/web/src/components/files/fileSaveSessions.ts
-@@ -221,6 +221,22 @@ export function useFileSaveSession(
+@@ -231,6 +231,22 @@ export function useFileSaveSession(
    );
  }
  
@@ -3171,10 +3144,10 @@ index 0000000000..27e6bd39bb
 +  });
 +}
 diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
-index 4a39af78a6..7038c77b8e 100644
+index 21a4ca668d..db2dadb143 100644
 --- a/apps/web/src/main.tsx
 +++ b/apps/web/src/main.tsx
-@@ -47,7 +47,18 @@ export const startup = Promise.all([
+@@ -48,7 +48,18 @@ export const startup = Promise.all([
    .then(([ManagedAuthShell]) => {
      // Route chunk failures resolve router.load() and surface later through the error boundary.
      if (chunkLoadState.reloadScheduled) return;
@@ -3195,10 +3168,11 @@ index 4a39af78a6..7038c77b8e 100644
          {ManagedAuthShell && clerkPublishableKey ? (
            <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index ab490c4984..49b887040b 100644
+index c1e51217d7..06b6fc4e96 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -1,5 +1,5 @@
+@@ -1,6 +1,6 @@
+ import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 -import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 -import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import { type EnvironmentId, type ServerLifecycleWelcomePayload, type ThreadId } from "@t3tools/contracts";
@@ -3206,16 +3180,16 @@ index ab490c4984..49b887040b 100644
  import {
    Outlet,
    Link,
-@@ -64,6 +64,8 @@ import { readProject } from "../state/entities";
+@@ -70,6 +70,8 @@ import { readProject } from "../state/entities";
  import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
  import { isChunkLoadError } from "../lib/chunkReloadGuard";
  import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 +import { installT3ProDesktopUpdateNotifications } from "../lib/t3proNotifications";
 +import { buildThreadRouteParams } from "../threadRoutes";
  
- export const Route = createRootRoute({
-   beforeLoad: async ({ location }) => {
-@@ -157,7 +159,24 @@ function RootRouteView() {
+ // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
+ // page must stay on its result instead of falling through to the hosted app.
+@@ -173,7 +175,24 @@ function RootRouteView() {
  
  function RootRouteBranch() {
    const pathname = useLocation({ select: (location) => location.pathname });
@@ -3240,18 +3214,22 @@ index ab490c4984..49b887040b 100644
    const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
    // A sync IPC read; the setting only changes across a relaunch.
    const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
-@@ -253,19 +272,87 @@ function RootRouteBranch() {
+@@ -267,23 +286,91 @@ function RootRouteBranch() {
    );
  }
  
 -function RootRouteErrorView({ error }: ErrorComponentProps) {
 +function RootRouteErrorView({ error, info }: ErrorComponentProps) {
+   useBroadcastMode(window);
    const router = useRouter();
    const gt = useGT();
-   const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
+   const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;
    // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
    const pathname = useLocation({ select: (location) => location.pathname });
 -  const report = errorReport(error, pathname);
+   const restoreBundledFrontend = window.desktopBridge?.isCustomFrontend?.()
+     ? window.desktopBridge.restoreBundledFrontend
+     : undefined;
 +  const componentStack =
 +    info?.componentStack ??
 +    (typeof window !== "undefined"
@@ -3310,13 +3288,12 @@ index ab490c4984..49b887040b 100644
    return (
      <StandalonePage>
 -      <StandalonePageHeader title={gt`Something went wrong.`} description={message} />
--
--      <div className="mt-5 flex flex-wrap gap-2">
 +      <StandalonePageHeader
 +        title={t3proActive ? gt`T3 Pro Error` : gt`Something went wrong.`}
 +        description={message}
 +      />
-+
+ 
+-      <div className="mt-5 flex flex-wrap gap-2">
 +      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
 +        <div className="flex items-center justify-between px-3 py-1.5">
 +          <p className="text-xs font-medium text-muted-foreground">
@@ -3333,7 +3310,7 @@ index ab490c4984..49b887040b 100644
          <Button
            size="sm"
            onClick={() =>
-@@ -274,19 +361,12 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
+@@ -292,24 +379,17 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
          >
            <T>Try again</T>
          </Button>
@@ -3345,6 +3322,11 @@ index ab490c4984..49b887040b 100644
 +        <Button size="sm" variant="outline" disabled={updating} onClick={() => void handleUpdate()}>
 +          {updating ? <T>Checking...</T> : <T>Update</T>}
          </Button>
+         {restoreBundledFrontend ? (
+           <Button size="sm" variant="outline" onClick={() => void restoreBundledFrontend()}>
+             <T>Use bundled frontend</T>
+           </Button>
+         ) : null}
 -        <CopyErrorButton report={report} />
 -      </div>
 -
@@ -3358,7 +3340,7 @@ index ab490c4984..49b887040b 100644
        </div>
      </StandalonePage>
    );
-@@ -342,7 +422,7 @@ function errorDetails(error: unknown): string {
+@@ -364,7 +444,7 @@ function errorDetails(error: unknown): string {
  const MAX_ERROR_CAUSE_DEPTH = 5;
  
  // Use only pathname to keep query tokens off the clipboard.
@@ -3367,7 +3349,7 @@ index ab490c4984..49b887040b 100644
    const lines = [
      `${APP_DISPLAY_NAME} ${APP_VERSION}`,
      `Path: ${pathname}`,
-@@ -355,6 +435,9 @@ function errorReport(error: unknown, pathname: string): string {
+@@ -377,6 +457,9 @@ function errorReport(error: unknown, pathname: string): string {
      lines.push("", "Caused by:", errorDetails(cause));
      cause = cause instanceof Error ? cause.cause : undefined;
    }
@@ -3378,13 +3360,13 @@ index ab490c4984..49b887040b 100644
  }
  
 diff --git a/apps/web/src/state/projects.ts b/apps/web/src/state/projects.ts
-index 816ac88b8d..3965029e68 100644
+index e6b02773b1..432e3266a1 100644
 --- a/apps/web/src/state/projects.ts
 +++ b/apps/web/src/state/projects.ts
-@@ -1,7 +1,13 @@
- import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
- import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
--import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+@@ -8,7 +8,14 @@ import {
+   memberIconFallbacks,
+   type ProjectGroupingSettings,
+ } from "@t3tools/client-runtime/state/project-grouping";
 +import {
 +  createEnvironmentRpcCommand,
 +  createEnvironmentRpcQueryAtomFamily,
@@ -3396,7 +3378,7 @@ index 816ac88b8d..3965029e68 100644
  
  import { environmentCatalog } from "../connection/catalog";
  import { connectionAtomRuntime } from "../connection/runtime";
-@@ -26,6 +32,42 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
+@@ -72,6 +79,42 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
    idleTtlMs: 60_000,
  });
  
@@ -3440,13 +3422,13 @@ index 816ac88b8d..3965029e68 100644
    Atom.make((get) => {
      const remembered = projectKey === null ? null : parseScopedProjectKey(projectKey);
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index ea99e7f1d0..bc67406228 100644
+index cbb08866d6..c6bf1bdb74 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -1133,6 +1133,19 @@ export interface DesktopBridge {
-   restartAudioService?: () => Promise<boolean>;
+@@ -1147,6 +1147,19 @@ export interface DesktopBridge {
    setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
    onNotificationBadgeClear: (listener: () => void) => () => void;
+   onSystemResume: (listener: () => void) => () => void;
 +  showNativeNotification?: (payload: {
 +    title: string;
 +    body: string;
@@ -3464,10 +3446,10 @@ index ea99e7f1d0..bc67406228 100644
    onTrackpadScrollEnd: (listener: () => void) => () => void;
    /**
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index b06b5e3e19..63448ff509 100644
+index 7b4ddb7cf5..d62da75f09 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
-@@ -566,6 +566,56 @@ export const ProjectWriteFileResult = Schema.Struct({
+@@ -570,6 +570,56 @@ export const ProjectWriteFileResult = Schema.Struct({
  });
  export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
  
@@ -3525,10 +3507,10 @@ index b06b5e3e19..63448ff509 100644
    projectId: ProjectId,
  });
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 7c623ba9ff..c6b349f37b 100644
+index 45377a7b9d..8448a95296 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -335,6 +335,14 @@ import {
+@@ -341,6 +341,14 @@ import {
    ProjectSearchEntriesError,
    ProjectSearchEntriesInput,
    ProjectSearchEntriesResult,
@@ -3543,7 +3525,7 @@ index 7c623ba9ff..c6b349f37b 100644
    ProjectWriteFileError,
    ProjectWriteFileInput,
    ProjectWriteFileResult,
-@@ -523,6 +531,10 @@ export const WS_METHODS = {
+@@ -545,6 +553,10 @@ export const WS_METHODS = {
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
    projectsWriteFile: "projects.writeFile",
@@ -3554,7 +3536,7 @@ index 7c623ba9ff..c6b349f37b 100644
    projectsMutate: "projects.mutate",
    projectsEnsureScratch: "projects.ensureScratch",
    projectsCreateNew: "projects.createNew",
-@@ -1791,6 +1803,30 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
+@@ -1849,6 +1861,30 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
    error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
  });
  
@@ -3585,7 +3567,7 @@ index 7c623ba9ff..c6b349f37b 100644
  const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
    payload: ProjectMutation,
    success: Project,
-@@ -2857,6 +2893,10 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2947,6 +2983,10 @@ export const WsRpcGroup = RpcGroup.make(
    WsProjectsCreateFromThreadRpc,
    WsThreadsMoveWorkspaceRpc,
    WsProjectsWriteFileRpc,
