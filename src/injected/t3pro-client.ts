@@ -364,6 +364,11 @@ function setActiveViewMode(mode: ViewMode): void {
   try {
     window.localStorage.setItem(STORAGE_MODE_KEY, mode);
   } catch {}
+  codeModeActive = mode === "ide";
+  document.querySelectorAll<HTMLButtonElement>("#t3pro-codemode-toggle button").forEach((b) => {
+    b.classList.toggle("is-active", (b.dataset.mode === "code") === codeModeActive);
+  });
+  renderCodeModeOverlay();
   syncHeaderSwitch();
   window.dispatchEvent(new CustomEvent("t3pro:viewModeChanged", { detail: { mode } }));
   emitEvent("viewMode.changed", { mode });
@@ -2224,9 +2229,30 @@ function initT3ProClient(): void {
         if (matchesKeyCombo(event, prefs.pluginsShortcut)) {
           event.preventDefault();
           event.stopPropagation();
-          activeProTab = "plugins";
-          window.dispatchEvent(new CustomEvent("t3pro:openSettings"));
-          setTimeout(() => syncNativeSettingsCategory(), 50);
+          const selectPluginsTab = () => {
+            const anchor = document.querySelector('[data-settings-section="/settings/scheduled-tasks"]');
+            if (!anchor) return false;
+            activeProTab = "plugins";
+            syncNativeSettingsCategory();
+            return true;
+          };
+          if (!selectPluginsTab()) {
+            const settingsTrigger = document.querySelector<HTMLElement>(
+              'a[href*="/settings"], button[aria-label*="Settings" i], button[title*="Settings" i]',
+            );
+            if (settingsTrigger) {
+              settingsTrigger.click();
+            } else {
+              window.location.hash = "#/settings";
+            }
+            window.dispatchEvent(new CustomEvent("t3pro:openSettings"));
+            let tries = 0;
+            const retry = () => {
+              if (selectPluginsTab() || ++tries > 12) return;
+              setTimeout(retry, 60);
+            };
+            setTimeout(retry, 60);
+          }
           return;
         }
 
