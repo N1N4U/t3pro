@@ -353,10 +353,10 @@ index 62ebe0a66d..22227ea334 100644
  
  export const layer = Layer.effect(WorkspaceFileSystem, make);
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 065ca742f3..4cf9bbdf56 100644
+index 065ca742f3..c1dda6be76 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -4051,6 +4051,67 @@ const layerWsRpc = (
+@@ -4051,6 +4051,68 @@ const layerWsRpc = (
                    .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
                ),
              ),
@@ -421,6 +421,7 @@ index 065ca742f3..4cf9bbdf56 100644
 +                  cause,
 +                }),
 +            ),
++          ),
            [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: (input) =>
              Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
                Effect.andThen(
