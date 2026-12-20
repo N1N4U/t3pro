@@ -58,12 +58,26 @@ jobs:
               version: ver,
               channel,
               publishedAt: new Date().toISOString(),
-              bundleZipUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.zip`,
-              bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro-bundle.tar.gz`
+              bundleZipUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro.zip`,
+              bundleTarUrl: `https://github.com/N1N4U/t3pro/releases/download/${tag}/t3pro.tar.gz`
             }, null, 2));
           '
-          tar -czf t3pro-bundle.tar.gz -C release-stage .
-          (cd release-stage && zip -r ../t3pro-bundle.zip .)
+          tar -czf t3pro.tar.gz -C release-stage .
+          (cd release-stage && zip -r ../t3pro.zip .)
+
+      - name: Remove legacy release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.pkg.outputs.release_tag }}"
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          for asset in $ASSETS; do
+            case "$asset" in
+              t3code-dist-*.tar.gz|t3pro-bundle.tar.gz|t3pro-bundle.zip)
+                gh release delete-asset "$TAG" "$asset" --yes || true
+                ;;
+            esac
+          done
 
       - name: Publish rolling release
         uses: softprops/action-gh-release@v2
@@ -74,7 +88,7 @@ jobs:
           make_latest: ${{ github.ref_name == 'main' }}
           files: |
             latest.json
-            t3pro-bundle.tar.gz
-            t3pro-bundle.zip
+            t3pro.tar.gz
+            t3pro.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

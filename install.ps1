@@ -34,9 +34,9 @@ if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
   $Channel = if ($env:T3PRO_CHANNEL -eq "dev") { "dev" } else { "main" }
   $ReleaseTag = if ($Channel -eq "dev") { "dev-latest" } else { "latest" }
   $RepoUrl = if ($env:T3PRO_REPO_URL) { $env:T3PRO_REPO_URL } else { "https://github.com/N1N4U/t3pro.git" }
-  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/$ReleaseTag/t3pro-bundle.zip"
+  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/$ReleaseTag/t3pro.zip"
   $SourceDir = Join-Path $HOME ".t3pro\source"
-  $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
+  $ZipPath = Join-Path $env:TEMP "t3pro.zip"
   Show-StepBar 15 "Downloading T3 Pro ($Channel) release bundle..."
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop

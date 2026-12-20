@@ -29,8 +29,8 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
 fi
 
 if [ ! -f "$SOURCE_DIR/package.json" ]; then
-  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.tar.gz"
-  TAR_PATH="/tmp/t3pro-bundle.tar.gz"
+  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/latest/t3pro.tar.gz"
+  TAR_PATH="/tmp/t3pro.tar.gz"
   if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH" 2>/dev/null; then
     mkdir -p "$SOURCE_DIR"
     tar -xzf "$TAR_PATH" -C "$SOURCE_DIR"

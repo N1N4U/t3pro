@@ -51,9 +51,9 @@ if [ ! -f "$SOURCE_DIR/package.json" ]; then
     BRANCH="main"
   fi
   REPO_URL="${T3PRO_REPO_URL:-https://github.com/N1N4U/t3pro.git}"
-  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/t3pro-bundle.tar.gz"
+  BUNDLE_URL="https://github.com/N1N4U/t3pro/releases/download/${RELEASE_TAG}/t3pro.tar.gz"
   SOURCE_DIR="$HOME/.t3pro/source"
-  TAR_PATH="/tmp/t3pro-bundle.tar.gz"
+  TAR_PATH="/tmp/t3pro.tar.gz"
   show_bar 15 "Downloading T3 Pro (${BRANCH}) release bundle..."
   if curl -fsSL "$BUNDLE_URL" -o "$TAR_PATH" 2>/dev/null; then
     rm -rf "$SOURCE_DIR"

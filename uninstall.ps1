@@ -14,8 +14,8 @@ $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $SourceDir = if (Test-Path (Join-Path $ScriptDir "package.json")) { $ScriptDir } else { Join-Path $HOME ".t3pro\source" }
 
 if (-not (Test-Path (Join-Path $SourceDir "package.json"))) {
-  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro-bundle.zip"
-  $ZipPath = Join-Path $env:TEMP "t3pro-bundle.zip"
+  $BundleUrl = "https://github.com/N1N4U/t3pro/releases/download/latest/t3pro.zip"
+  $ZipPath = Join-Path $env:TEMP "t3pro.zip"
   try {
     Invoke-WebRequest -Uri $BundleUrl -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
     New-Item -ItemType Directory -Path $SourceDir -Force | Out-Null
